@@ -6,7 +6,7 @@ case "$TRANSFER_URL" in https://8765-*.e2b.app/upload/*) ;; *) echo 'Unexpected 
 apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
 echo 'Checking signature'
 set +e
-"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk" >/tmp/proton-signature.log 2>&1
 verify_status=$?
 set -e
 echo "Signature verification exit: $verify_status"
