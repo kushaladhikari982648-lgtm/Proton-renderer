@@ -35,6 +35,8 @@ jobs:
           TRANSFER_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
+          exec > >(tee /tmp/proton-transfer-run.log) 2>&1
+          trap 'while IFS= read -r line; do echo "::error::$line"; done < /tmp/proton-transfer-run.log' ERR
           TRANSFER_URL="$(printf '%s\n' "$TRANSFER_MESSAGE" | tail -n 1)"
           case "$TRANSFER_URL" in https://8765-*.e2b.app/upload/*) ;; *) echo 'Unexpected transfer host' >&2; exit 1;; esac
           apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
