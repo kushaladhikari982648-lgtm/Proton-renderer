@@ -165,6 +165,73 @@ fn test_desktop_shaders(gl: &Gl, read: unsafe extern "system" fn(i32,i32,i32,i32
     println!("experimental GLSL 150 shaders compiled, linked and rendered");
     Ok(())
 }
+// Exercise the Rust immediate-mode recorder through an actual GLES driver.
+// This is an isolated test pipeline, NOT an implementation of GL entry points.
+fn test_legacy_recording(gl: &Gl, clear: unsafe extern "system" fn(u32), read: unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void)) -> Result<(), String> {
+    use proton_renderer::immediate::{Mode, Recorder, Vertex};
+    use proton_renderer::matrix::Matrix;
+    let registry = proton_renderer::contexts::ContextRegistry::new();
+    let id = registry.create(1024).map_err(|e| format!("context create: {e:?}"))?;
+    let current = registry.bind(id).map_err(|e| format!("context bind: {e:?}"))?;
+    let batch = current.with_recorder(|recorder: &mut Recorder| {
+        recorder.multiply_matrix(Matrix::translation(0.1, 0., 0.))?;
+        recorder.begin(Mode::Quads)?;
+        recorder.color([0., 1., 0., 1.]);
+        for (x, y) in [(-0.8,-0.8), (0.8,-0.8), (0.8,0.8), (-0.8,0.8)] {
+            recorder.vertex([x,y,0.,1.])?;
+        }
+        recorder.end()
+    }).map_err(|e| format!("context access: {e:?}"))?.map_err(|e| format!("record: {e:?}"))?;
+    drop(current);
+    registry.destroy(id).map_err(|e| format!("context destroy: {e:?}"))?;
+    if batch.vertices.len() != 6 { return Err("quad did not produce two triangles".into()); }
+    // SAFETY: caller provides a current GLES context and valid entry points.
+    // Sources, vertex buffers, and all output pointers live throughout calls.
+    unsafe {
+        let sources: [(u32, &[u8]);2] = [
+            (0x8B31, b"attribute vec4 position; attribute vec4 color; varying vec4 v_color; void main(){ gl_Position=position; v_color=color; }\0"),
+            (0x8B30, b"precision mediump float; varying vec4 v_color; void main(){ gl_FragColor=v_color; }\0"),
+        ];
+        let mut shaders = Vec::new();
+        for (kind, src) in sources {
+            let id = (gl.create_shader)(kind);
+            let ptr = src.as_ptr().cast();
+            (gl.shader_source)(id, 1, &ptr, std::ptr::null());
+            (gl.compile_shader)(id);
+            let mut ok = 0; (gl.get_shader_iv)(id, 0x8B81, &mut ok);
+            if ok == 0 { (gl.delete_shader)(id); for s in shaders { (gl.delete_shader)(s); } return Err("legacy test shader compilation failed".into()); }
+            shaders.push(id);
+        }
+        let program = (gl.create_program)();
+        for &id in &shaders { (gl.attach_shader)(program, id); }
+        (gl.bind_attrib_location)(program, 0, b"position\0".as_ptr().cast());
+        (gl.bind_attrib_location)(program, 1, b"color\0".as_ptr().cast());
+        (gl.link_program)(program);
+        let mut ok = 0; (gl.get_program_iv)(program, 0x8B82, &mut ok);
+        for id in shaders { (gl.detach_shader)(program,id); (gl.delete_shader)(id); }
+        if ok == 0 { (gl.delete_program)(program); return Err("legacy test shader link failed".into()); }
+        let mut buffer = 0; (gl.gen_buffers)(1, &mut buffer);
+        (gl.bind_buffer)(0x8892, buffer);
+        (gl.buffer_data)(0x8892, std::mem::size_of_val(batch.vertices.as_slice()) as isize, batch.vertices.as_ptr().cast(), 0x88E8);
+        (gl.use_program)(program);
+        (gl.enable_vertex_attrib_array)(0);
+        (gl.enable_vertex_attrib_array)(1);
+        (gl.vertex_attrib_pointer)(0, 4, 0x1406, 0, std::mem::size_of::<Vertex>() as i32, std::ptr::null());
+        (gl.vertex_attrib_pointer)(1, 4, 0x1406, 0, std::mem::size_of::<Vertex>() as i32, (4 * std::mem::size_of::<f32>()) as *const c_void);
+        clear(0x4000);
+        (gl.draw_arrays)(4, 0, batch.vertices.len() as i32);
+        let mut pixel = [0u8;4];
+        read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
+        (gl.use_program)(0);
+        (gl.bind_buffer)(0x8892,0);
+        (gl.delete_buffers)(1,&buffer);
+        (gl.delete_program)(program);
+        let error = (gl.get_error)();
+        if error != 0 || pixel[0] > 5 || pixel[1] < 250 || pixel[2] > 5 { return Err(format!("legacy batch render failed: pixel {pixel:?}, error {error:x}")); }
+    }
+    println!("legacy-style quad recorder rendered and read back through GLES");
+    Ok(())
+}
 fn run(version: i32) -> Result<(), String> {
     let _context = Context::new(version)?;
     let shim = optional_shim()?;
@@ -324,6 +391,7 @@ fn run(version: i32) -> Result<(), String> {
         get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
         scene.destroy(&gl); atlas.destroy(&gl); (gl.use_program)(0);
         if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 || is_texture(texture as u32) != 0 { return Err("world objects were not deleted".into()); }
+        test_legacy_recording(&gl, clear, read)?;
         if let Some((_, _, delete)) = vao_functions { delete(1, &vao); }
         let error = (gl.get_error)();
         if error != 0 { return Err(format!("GL error 0x{error:x}")); }

@@ -14,3 +14,6 @@ egl-smoke = []
 [[example]]
 name = "egl_smoke"
 required-features = ["egl-smoke"]
+
+[dev-dependencies]
+proton-compat = { path = "../proton-compat" }

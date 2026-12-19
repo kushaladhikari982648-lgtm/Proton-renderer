@@ -109,3 +109,20 @@ features. These additions do not make the published APK compatible with either.
 from externally captured frame intervals (see `docs/benchmarking.md`). There
 are still no Proton Minecraft recordings, FPS improvements or stability claims.
 Measurements must use the same real device and settings as the comparison.
+
+### Immediate-mode experiment
+
+`proton-compat::immediate::Recorder` is a context-owned Rust prototype for
+recording untextured, unlit legacy-style vertices and colors, matrix transforms,
+and assembling points, lines, triangles, strips, fans, quads and quad strips.
+An experimental Rust context registry supports independent state, explicit
+binding and destruction, but it is not connected to EGL lifecycle events.
+The `egl_smoke` example feeds a recorded quad to a small GLES test shader and
+checks a pixel using the selected GLES implementation. This validates only that
+isolated pipeline, not desktop GL compatibility: the recorder is **not wired to
+`glBegin`/`glEnd` exports, Minecraft, or the launcher**. Textures, lighting,
+client arrays, display lists, context switching and many other semantics remain
+unimplemented. Software ANGLE is not a hardware or FPS test.
+
+A previous device report confirmed that the game used another renderer rather
+than this prototype. The reported frame rates therefore do not measure Proton.

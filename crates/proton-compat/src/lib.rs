@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 
 mod shader;
 pub mod matrix;
+pub mod immediate;
+pub mod contexts;
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;
