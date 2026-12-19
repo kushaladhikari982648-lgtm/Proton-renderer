@@ -28,8 +28,8 @@ jobs:
       - name: Build discovery-only prototype
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          ./scripts/build-zalith-prototype.sh
-          gradle -p zalith-plugin --no-daemon :app:assembleDebug -PprotonDiscoverable=true
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh
+          ./.github/scripts/ci-run.sh gradle -p zalith-plugin --no-daemon :app:assembleDebug -PprotonDiscoverable=true
       - name: Verify and transfer directly (no GitHub artifact or release)
         env:
           TRANSFER_MESSAGE: ${{ github.event.head_commit.message }}
