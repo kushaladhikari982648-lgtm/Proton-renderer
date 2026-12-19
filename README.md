@@ -5,7 +5,9 @@ renderer**. It contains a resource-aware render graph, CPU opaque-block chunk
 meshing, sparse chunk storage and a bounded CPU meshing worker, plus GLES
 triangle, debug-colored and atlas-textured world drawing with frustum culling and
 GLES capability probing.
-It does not yet load Minecraft worlds, texture assets, shader packs or launchers. See
+It does not yet load Minecraft worlds, texture assets, shader packs or launchers.
+A [Zalith Launcher 2 plugin prototype](zalith-plugin/README.md) is under
+construction; it is not discoverable by default and cannot run Minecraft. See
 [architecture and roadmap](docs/architecture.md), and [integration guide](docs/rendering.md).
 
 ## Build and test
@@ -32,6 +34,10 @@ Mesa with a surfaceless software driver), then run:
 ```sh
 EGL_PLATFORM=surfaceless cargo run -p proton-gl --features egl-smoke --example egl_smoke
 ```
+
+Optionally, build `proton-compat` and set `PROTON_GLES_SHIM` to the absolute
+path of its shared library when running this command to exercise the prototype
+GL forwarding boundary. This does not test Minecraft or Zalith.
 
 The test requests GLES 2 and 3 contexts, draws a triangle and generated chunk,
 reads triangle, debug, textured chunk and world pixels, checks culling, stale

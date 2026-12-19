@@ -15,6 +15,10 @@ name = "proton-bench"
 version = "0.1.0"
 
 [[package]]
+name = "proton-compat"
+version = "0.1.0"
+
+[[package]]
 name = "proton-core"
 version = "0.1.0"
 

@@ -41,3 +41,11 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           unzip -l "$APK" | grep 'lib/.*libproton_android.so'
+      - name: Build non-discoverable Zalith prototype
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh
+      - name: Verify Zalith descriptor and native exports
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/check-zalith-prototype.sh

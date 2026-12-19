@@ -4,7 +4,8 @@ compile_error!("egl_smoke currently supports Linux only");
 
 use proton_core::{mesh::Chunk, worker::MeshWorker, world::{ChunkPos, ChunkWorld}};
 use proton_gl::{capabilities::{Capabilities, GlQuery}, chunk::ChunkRenderer, textured::{AtlasLayout, AtlasTexture, TexturedChunk}, world::{UploadResult, WorldRenderer}, Gl, Triangle};
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::os::unix::ffi::OsStrExt;
 use std::ptr;
 
 type Handle = *mut c_void;
@@ -22,6 +23,11 @@ extern "C" {
     fn eglTerminate(display: Handle) -> u32;
     fn eglGetError() -> i32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+}
+#[link(name = "dl")]
+extern "C" {
+    fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 const NONE: i32 = 0x3038;
 struct Context { display: Handle, surface: Handle, context: Handle }
@@ -87,24 +93,53 @@ macro_rules! load {
         }
     }};
 }
+// The optional shim is loaded once and intentionally remains loaded until exit;
+// the GL table's cached function pointers must never outlive its shared object.
+fn optional_shim() -> Result<Option<usize>, String> {
+    use std::sync::OnceLock;
+    static SHIM: OnceLock<Result<Option<usize>, String>> = OnceLock::new();
+    SHIM.get_or_init(|| {
+        let Some(path) = std::env::var_os("PROTON_GLES_SHIM") else { return Ok(None) };
+        let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| "shim path contains NUL")?;
+        // SAFETY: path is NUL-terminated; successful handle is kept until exit.
+        let handle = unsafe { dlopen(path.as_ptr(), 2) };
+        if handle.is_null() { Err("could not open GLES shim".into()) } else { Ok(Some(handle as usize)) }
+    }).clone()
+}
+macro_rules! load_backend {
+    ($shim:expr, $name:literal, $ty:ty) => {{
+        // SAFETY: shim handle, if present, remains live; otherwise EGL supplies
+        // the current context's symbol. Each explicit type matches its GLES ABI.
+        unsafe {
+            let name = concat!($name, "\0");
+            let p = match $shim {
+                Some(handle) => dlsym(handle as *mut c_void, name.as_ptr().cast()) as *const c_void,
+                None => eglGetProcAddress(name.as_ptr().cast()),
+            };
+            if p.is_null() { return Err(format!("missing backend GL entry point {}", $name)); }
+            std::mem::transmute::<*const c_void, $ty>(p)
+        }
+    }};
+}
 fn run(version: i32) -> Result<(), String> {
     let _context = Context::new(version)?;
+    let shim = optional_shim()?;
     let gl = Gl {
-        create_program: load!("glCreateProgram", unsafe extern "system" fn() -> u32), delete_program: load!("glDeleteProgram", unsafe extern "system" fn(u32)),
-        create_shader: load!("glCreateShader", unsafe extern "system" fn(u32) -> u32), shader_source: load!("glShaderSource", unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32)), compile_shader: load!("glCompileShader", unsafe extern "system" fn(u32)),
-        get_shader_iv: load!("glGetShaderiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_shader_info_log: load!("glGetShaderInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), delete_shader: load!("glDeleteShader", unsafe extern "system" fn(u32)),
-        attach_shader: load!("glAttachShader", unsafe extern "system" fn(u32, u32)), bind_attrib_location: load!("glBindAttribLocation", unsafe extern "system" fn(u32, u32, *const c_char)), link_program: load!("glLinkProgram", unsafe extern "system" fn(u32)),
-        get_program_iv: load!("glGetProgramiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_program_info_log: load!("glGetProgramInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), detach_shader: load!("glDetachShader", unsafe extern "system" fn(u32, u32)),
-        gen_buffers: load!("glGenBuffers", unsafe extern "system" fn(i32, *mut u32)), delete_buffers: load!("glDeleteBuffers", unsafe extern "system" fn(i32, *const u32)), bind_buffer: load!("glBindBuffer", unsafe extern "system" fn(u32, u32)), buffer_data: load!("glBufferData", unsafe extern "system" fn(u32, isize, *const c_void, u32)),
-        use_program: load!("glUseProgram", unsafe extern "system" fn(u32)), enable_vertex_attrib_array: load!("glEnableVertexAttribArray", unsafe extern "system" fn(u32)), vertex_attrib_pointer: load!("glVertexAttribPointer", unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)),
-        active_texture: load!("glActiveTexture", unsafe extern "system" fn(u32)),
-        bind_texture: load!("glBindTexture", unsafe extern "system" fn(u32, u32)),
-        gen_textures: load!("glGenTextures", unsafe extern "system" fn(i32, *mut u32)),
-        delete_textures: load!("glDeleteTextures", unsafe extern "system" fn(i32, *const u32)),
-        tex_parameter_i: load!("glTexParameteri", unsafe extern "system" fn(u32, u32, i32)),
-        tex_image_2d: load!("glTexImage2D", unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void)),
-        uniform_1i: load!("glUniform1i", unsafe extern "system" fn(i32, i32)),
-        get_uniform_location: load!("glGetUniformLocation", unsafe extern "system" fn(u32, *const c_char) -> i32), uniform_matrix_4fv: load!("glUniformMatrix4fv", unsafe extern "system" fn(i32, i32, u8, *const f32)), get_error: load!("glGetError", unsafe extern "system" fn() -> u32), draw_arrays: load!("glDrawArrays", unsafe extern "system" fn(u32, i32, i32)),
+        create_program: load_backend!(shim, "glCreateProgram", unsafe extern "system" fn() -> u32), delete_program: load_backend!(shim, "glDeleteProgram", unsafe extern "system" fn(u32)),
+        create_shader: load_backend!(shim, "glCreateShader", unsafe extern "system" fn(u32) -> u32), shader_source: load_backend!(shim, "glShaderSource", unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32)), compile_shader: load_backend!(shim, "glCompileShader", unsafe extern "system" fn(u32)),
+        get_shader_iv: load_backend!(shim, "glGetShaderiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_shader_info_log: load_backend!(shim, "glGetShaderInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), delete_shader: load_backend!(shim, "glDeleteShader", unsafe extern "system" fn(u32)),
+        attach_shader: load_backend!(shim, "glAttachShader", unsafe extern "system" fn(u32, u32)), bind_attrib_location: load_backend!(shim, "glBindAttribLocation", unsafe extern "system" fn(u32, u32, *const c_char)), link_program: load_backend!(shim, "glLinkProgram", unsafe extern "system" fn(u32)),
+        get_program_iv: load_backend!(shim, "glGetProgramiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_program_info_log: load_backend!(shim, "glGetProgramInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), detach_shader: load_backend!(shim, "glDetachShader", unsafe extern "system" fn(u32, u32)),
+        gen_buffers: load_backend!(shim, "glGenBuffers", unsafe extern "system" fn(i32, *mut u32)), delete_buffers: load_backend!(shim, "glDeleteBuffers", unsafe extern "system" fn(i32, *const u32)), bind_buffer: load_backend!(shim, "glBindBuffer", unsafe extern "system" fn(u32, u32)), buffer_data: load_backend!(shim, "glBufferData", unsafe extern "system" fn(u32, isize, *const c_void, u32)),
+        use_program: load_backend!(shim, "glUseProgram", unsafe extern "system" fn(u32)), enable_vertex_attrib_array: load_backend!(shim, "glEnableVertexAttribArray", unsafe extern "system" fn(u32)), vertex_attrib_pointer: load_backend!(shim, "glVertexAttribPointer", unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)),
+        active_texture: load_backend!(shim, "glActiveTexture", unsafe extern "system" fn(u32)),
+        bind_texture: load_backend!(shim, "glBindTexture", unsafe extern "system" fn(u32, u32)),
+        gen_textures: load_backend!(shim, "glGenTextures", unsafe extern "system" fn(i32, *mut u32)),
+        delete_textures: load_backend!(shim, "glDeleteTextures", unsafe extern "system" fn(i32, *const u32)),
+        tex_parameter_i: load_backend!(shim, "glTexParameteri", unsafe extern "system" fn(u32, u32, i32)),
+        tex_image_2d: load_backend!(shim, "glTexImage2D", unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void)),
+        uniform_1i: load_backend!(shim, "glUniform1i", unsafe extern "system" fn(i32, i32)),
+        get_uniform_location: load_backend!(shim, "glGetUniformLocation", unsafe extern "system" fn(u32, *const c_char) -> i32), uniform_matrix_4fv: load_backend!(shim, "glUniformMatrix4fv", unsafe extern "system" fn(i32, i32, u8, *const f32)), get_error: load_backend!(shim, "glGetError", unsafe extern "system" fn() -> u32), draw_arrays: load_backend!(shim, "glDrawArrays", unsafe extern "system" fn(u32, i32, i32)),
     };
     let viewport = load!("glViewport", unsafe extern "system" fn(i32,i32,i32,i32));
     let clear_color = load!("glClearColor", unsafe extern "system" fn(f32,f32,f32,f32));
@@ -134,7 +169,7 @@ fn run(version: i32) -> Result<(), String> {
         if let Some((gen, bind, _)) = vao_functions { gen(1, &mut vao); bind(vao); }
         let version_string = get_string(0x1F02);
         if version_string.is_null() { return Err("glGetString(GL_VERSION) failed".into()); }
-        println!("requested GLES {version}: {}", CStr::from_ptr(version_string.cast()).to_string_lossy());
+        println!("requested GLES {version}, backend {}: {}", if shim.is_some() { "prototype shim" } else { "direct" }, CStr::from_ptr(version_string.cast()).to_string_lossy());
         let caps = Capabilities::probe(&GlQuery { get_string, get_string_i, get_integer_v: get_integer, get_error: gl.get_error })?;
         println!("renderer: {}; tier: {:?}; {} extensions", caps.renderer, caps.tier, caps.extensions.len());
         viewport(0,0,64,64); clear_color(0.,0.,0.,1.); clear(0x4000);
