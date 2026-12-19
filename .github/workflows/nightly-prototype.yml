@@ -1,0 +1,43 @@
+name: Publish experimental Zalith prototype
+
+# A release is made only for an explicitly requested publish commit, not for
+# ordinary pushes. This is a single experimental build, not a nightly schedule.
+on:
+  push:
+    branches: [arena/50fbaed6-proton-renderer]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: startsWith(github.event.head_commit.message, 'Publish experimental nightly')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK and NDK
+        run: ./.github/scripts/ci-run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Run Rust tests
+        run: ./.github/scripts/ci-run.sh cargo test --workspace
+      - name: Install cargo-ndk
+        run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug-signed Zalith plugin prototype
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh
+          ./.github/scripts/ci-run.sh gradle -p zalith-plugin --no-daemon :app:assembleDebug -PprotonDiscoverable=true
+      - name: Verify package and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/ci-run.sh ./.github/scripts/publish-experimental-nightly.sh
