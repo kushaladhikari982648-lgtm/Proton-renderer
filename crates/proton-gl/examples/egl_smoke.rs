@@ -165,18 +165,76 @@ fn test_desktop_shaders(gl: &Gl, read: unsafe extern "system" fn(i32,i32,i32,i32
     println!("experimental GLSL 150 shaders compiled, linked and rendered");
     Ok(())
 }
+// Capture the experimental C ABI's synchronous output for a GLES test draw.
+// The real launcher does not currently bind this experimental ABI.
+unsafe extern "system" fn capture_legacy_batch(mode: u32, vertices: *const proton_renderer::immediate::Vertex, count: u32, user: *mut c_void) -> i32 {
+    if mode != 4 || vertices.is_null() || user.is_null() || count > 65_536 * 6 { return 0; }
+    // SAFETY: smoke-test bind passes a live Vec and the ABI callback guarantees
+    // `count` readable vertices until this function returns.
+    let output = unsafe { &mut *user.cast::<Vec<proton_renderer::immediate::Vertex>>() };
+    if output.try_reserve(count as usize).is_err() { return 0; }
+    // SAFETY: callback contract guarantees the vertex slice stays valid.
+    output.extend_from_slice(unsafe { std::slice::from_raw_parts(vertices, count as usize) });
+    1
+}
+fn record_via_legacy_ffi(shim: Option<usize>) -> Result<Vec<proton_renderer::immediate::Vertex>, String> {
+    if shim.is_none() { return Err("legacy FFI test requires the experimental shim".into()); }
+    type Vertex = proton_renderer::immediate::Vertex;
+    type Draw = unsafe extern "system" fn(u32, *const Vertex, u32, *mut c_void) -> i32;
+    let create = load_backend!(shim, "proton_legacy_create", unsafe extern "C" fn(u32) -> u64);
+    let bind = load_backend!(shim, "proton_legacy_bind", unsafe extern "C" fn(u64, Option<Draw>, *mut c_void) -> i32);
+    let unbind = load_backend!(shim, "proton_legacy_unbind", unsafe extern "C" fn() -> i32);
+    let destroy = load_backend!(shim, "proton_legacy_destroy", unsafe extern "C" fn(u64) -> i32);
+    let matrix_mode = load_backend!(shim, "glMatrixMode", unsafe extern "system" fn(u32));
+    let translate = load_backend!(shim, "glTranslatef", unsafe extern "system" fn(f32, f32, f32));
+    let begin = load_backend!(shim, "glBegin", unsafe extern "system" fn(u32));
+    let color = load_backend!(shim, "glColor4f", unsafe extern "system" fn(f32, f32, f32, f32));
+    let texcoord = load_backend!(shim, "glTexCoord4f", unsafe extern "system" fn(f32, f32, f32, f32));
+    let vertex = load_backend!(shim, "glVertex2f", unsafe extern "system" fn(f32, f32));
+    let end = load_backend!(shim, "glEnd", unsafe extern "system" fn());
+    let error = load_backend!(shim, "glGetError", unsafe extern "system" fn() -> u32);
+    let mut output: Vec<Vertex> = Vec::new();
+    // SAFETY: functions come from the ABI-matched test shim, the caller has a
+    // current context, and the callback plus Vec live until after unbinding.
+    unsafe {
+        let id = create(1024);
+        if id == 0 { return Err("legacy state creation failed".into()); }
+        if bind(id, Some(capture_legacy_batch), (&mut output as *mut Vec<Vertex>).cast()) == 0 {
+            destroy(id); return Err("legacy state bind failed".into());
+        }
+        matrix_mode(0x1700); translate(0.1, 0., 0.);
+        matrix_mode(0x1702); translate(0.5, 0., 0.);
+        matrix_mode(0x1700);
+        begin(7); color(1., 1., 1., 1.); texcoord(0.5, 1., 0., 2.);
+        for (x,y) in [(-0.8,-0.8), (0.8,-0.8), (0.8,0.8), (-0.8,0.8)] { vertex(x,y); }
+        end();
+        let gl_error = error();
+        let released = unbind();
+        let destroyed = destroy(id);
+        if gl_error != 0 || released != 1 || destroyed != 1 { return Err(format!("legacy FFI failed: error {gl_error:x}, unbind {released}, destroy {destroyed}")); }
+    }
+    Ok(output)
+}
 // Exercise the Rust immediate-mode recorder through an actual GLES driver.
 // This is an isolated test pipeline, NOT an implementation of GL entry points.
-fn test_legacy_recording(gl: &Gl, clear: unsafe extern "system" fn(u32), read: unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void)) -> Result<(), String> {
-    use proton_renderer::immediate::{Mode, Recorder, Vertex};
+fn test_legacy_recording(gl: &Gl, shim: Option<usize>, clear: unsafe extern "system" fn(u32), read: unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void)) -> Result<(), String> {
+    use proton_renderer::immediate::{MatrixMode, Mode, Recorder, Vertex};
     use proton_renderer::matrix::Matrix;
+    let vertices = if std::env::var_os("PROTON_TEST_LEGACY_FFI").is_some() {
+        record_via_legacy_ffi(shim)?
+    } else {
     let registry = proton_renderer::contexts::ContextRegistry::new();
     let id = registry.create(1024).map_err(|e| format!("context create: {e:?}"))?;
     let current = registry.bind(id).map_err(|e| format!("context bind: {e:?}"))?;
     let batch = current.with_recorder(|recorder: &mut Recorder| {
         recorder.multiply_matrix(Matrix::translation(0.1, 0., 0.))?;
+        recorder.matrix_mode(MatrixMode::Texture)?;
+        recorder.multiply_matrix(Matrix::translation(0.5, 0., 0.))?;
+        recorder.matrix_mode(MatrixMode::ModelView)?;
         recorder.begin(Mode::Quads)?;
-        recorder.color([0., 1., 0., 1.]);
+        recorder.color([1., 1., 1., 1.]);
+        // Before texture transform: s/q=.25 (red); after: s/q=.75 (green).
+        recorder.tex_coord([0.5, 1., 0., 2.]);
         for (x, y) in [(-0.8,-0.8), (0.8,-0.8), (0.8,0.8), (-0.8,0.8)] {
             recorder.vertex([x,y,0.,1.])?;
         }
@@ -184,13 +242,15 @@ fn test_legacy_recording(gl: &Gl, clear: unsafe extern "system" fn(u32), read: u
     }).map_err(|e| format!("context access: {e:?}"))?.map_err(|e| format!("record: {e:?}"))?;
     drop(current);
     registry.destroy(id).map_err(|e| format!("context destroy: {e:?}"))?;
-    if batch.vertices.len() != 6 { return Err("quad did not produce two triangles".into()); }
+    batch.vertices
+    };
+    if vertices.len() != 6 { return Err("quad did not produce two triangles".into()); }
     // SAFETY: caller provides a current GLES context and valid entry points.
     // Sources, vertex buffers, and all output pointers live throughout calls.
     unsafe {
         let sources: [(u32, &[u8]);2] = [
-            (0x8B31, b"attribute vec4 position; attribute vec4 color; varying vec4 v_color; void main(){ gl_Position=position; v_color=color; }\0"),
-            (0x8B30, b"precision mediump float; varying vec4 v_color; void main(){ gl_FragColor=v_color; }\0"),
+            (0x8B31, b"attribute vec4 position; attribute vec4 color; attribute vec4 texcoord; varying vec4 v_color; varying vec4 v_texcoord; void main(){ gl_Position=position; v_color=color; v_texcoord=texcoord; }\0"),
+            (0x8B30, b"precision mediump float; uniform sampler2D tex; varying vec4 v_color; varying vec4 v_texcoord; void main(){ gl_FragColor=v_color * texture2DProj(tex,v_texcoord); }\0"),
         ];
         let mut shaders = Vec::new();
         for (kind, src) in sources {
@@ -206,30 +266,46 @@ fn test_legacy_recording(gl: &Gl, clear: unsafe extern "system" fn(u32), read: u
         for &id in &shaders { (gl.attach_shader)(program, id); }
         (gl.bind_attrib_location)(program, 0, b"position\0".as_ptr().cast());
         (gl.bind_attrib_location)(program, 1, b"color\0".as_ptr().cast());
+        (gl.bind_attrib_location)(program, 2, b"texcoord\0".as_ptr().cast());
         (gl.link_program)(program);
         let mut ok = 0; (gl.get_program_iv)(program, 0x8B82, &mut ok);
         for id in shaders { (gl.detach_shader)(program,id); (gl.delete_shader)(id); }
         if ok == 0 { (gl.delete_program)(program); return Err("legacy test shader link failed".into()); }
         let mut buffer = 0; (gl.gen_buffers)(1, &mut buffer);
         (gl.bind_buffer)(0x8892, buffer);
-        (gl.buffer_data)(0x8892, std::mem::size_of_val(batch.vertices.as_slice()) as isize, batch.vertices.as_ptr().cast(), 0x88E8);
+        (gl.buffer_data)(0x8892, std::mem::size_of_val(vertices.as_slice()) as isize, vertices.as_ptr().cast(), 0x88E8);
         (gl.use_program)(program);
         (gl.enable_vertex_attrib_array)(0);
         (gl.enable_vertex_attrib_array)(1);
+        (gl.enable_vertex_attrib_array)(2);
         (gl.vertex_attrib_pointer)(0, 4, 0x1406, 0, std::mem::size_of::<Vertex>() as i32, std::ptr::null());
         (gl.vertex_attrib_pointer)(1, 4, 0x1406, 0, std::mem::size_of::<Vertex>() as i32, (4 * std::mem::size_of::<f32>()) as *const c_void);
+        (gl.vertex_attrib_pointer)(2, 4, 0x1406, 0, std::mem::size_of::<Vertex>() as i32, (8 * std::mem::size_of::<f32>()) as *const c_void);
+        let mut texture = 0;
+        (gl.gen_textures)(1, &mut texture);
+        (gl.active_texture)(0x84c0); // GL_TEXTURE0
+        (gl.bind_texture)(0x0de1, texture);
+        (gl.tex_parameter_i)(0x0de1, 0x2801, 0x2600); // GL_TEXTURE_MIN_FILTER, NEAREST
+        (gl.tex_parameter_i)(0x0de1, 0x2800, 0x2600); // GL_TEXTURE_MAG_FILTER, NEAREST
+        let texels: [u8; 8] = [255,0,0,255, 0,255,0,255];
+        (gl.tex_image_2d)(0x0de1, 0, 0x1908, 2, 1, 0, 0x1908, 0x1401, texels.as_ptr().cast());
+        let sampler = (gl.get_uniform_location)(program, b"tex\0".as_ptr().cast());
+        if sampler < 0 { return Err("legacy test sampler missing".into()); }
+        (gl.uniform_1i)(sampler, 0);
         clear(0x4000);
-        (gl.draw_arrays)(4, 0, batch.vertices.len() as i32);
+        (gl.draw_arrays)(4, 0, vertices.len() as i32);
         let mut pixel = [0u8;4];
         read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
         (gl.use_program)(0);
         (gl.bind_buffer)(0x8892,0);
         (gl.delete_buffers)(1,&buffer);
+        (gl.bind_texture)(0x0de1, 0);
+        (gl.delete_textures)(1, &texture);
         (gl.delete_program)(program);
         let error = (gl.get_error)();
         if error != 0 || pixel[0] > 5 || pixel[1] < 250 || pixel[2] > 5 { return Err(format!("legacy batch render failed: pixel {pixel:?}, error {error:x}")); }
     }
-    println!("legacy-style quad recorder rendered and read back through GLES");
+    println!("legacy-style textured quad rendered and read back through GLES");
     Ok(())
 }
 fn run(version: i32) -> Result<(), String> {
@@ -391,7 +467,7 @@ fn run(version: i32) -> Result<(), String> {
         get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
         scene.destroy(&gl); atlas.destroy(&gl); (gl.use_program)(0);
         if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 || is_texture(texture as u32) != 0 { return Err("world objects were not deleted".into()); }
-        test_legacy_recording(&gl, clear, read)?;
+        test_legacy_recording(&gl, shim, clear, read)?;
         if let Some((_, _, delete)) = vao_functions { delete(1, &vao); }
         let error = (gl.get_error)();
         if error != 0 { return Err(format!("GL error 0x{error:x}")); }

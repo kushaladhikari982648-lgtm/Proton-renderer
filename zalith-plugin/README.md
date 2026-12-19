@@ -113,16 +113,44 @@ Measurements must use the same real device and settings as the comparison.
 ### Immediate-mode experiment
 
 `proton-compat::immediate::Recorder` is a context-owned Rust prototype for
-recording untextured, unlit legacy-style vertices and colors, matrix transforms,
-and assembling points, lines, triangles, strips, fans, quads and quad strips.
+recording unlit legacy-style vertices, colors and one set of texture coordinates,
+matrix transforms, and assembling points, lines, triangles, strips, fans, quads
+and quad strips.
 An experimental Rust context registry supports independent state, explicit
 binding and destruction, but it is not connected to EGL lifecycle events.
-The `egl_smoke` example feeds a recorded quad to a small GLES test shader and
-checks a pixel using the selected GLES implementation. This validates only that
-isolated pipeline, not desktop GL compatibility: the recorder is **not wired to
-`glBegin`/`glEnd` exports, Minecraft, or the launcher**. Textures, lighting,
-client arrays, display lists, context switching and many other semantics remain
-unimplemented. Software ANGLE is not a hardware or FPS test.
+The `egl_smoke` example feeds a recorded textured quad to a small GLES test
+shader and checks a pixel using the selected GLES implementation. This validates only that
+isolated pipeline, not desktop GL compatibility: the recorder is **not wired to Minecraft or the launcher**. A feature-gated
+experimental desktop GL ABI is available to explicit hosts, but neither the
+normal APK nor Zalith uses it. Lighting, multitexturing, texture environments,
+client arrays, display lists, EGL lifecycle integration and many other semantics
+remain unimplemented. Software ANGLE is not a hardware or FPS test.
 
 A previous device report confirmed that the game used another renderer rather
 than this prototype. The reported frame rates therefore do not measure Proton.
+
+### Opt-in legacy entry points (host testing only)
+
+Build `proton-compat` with `--features experimental-legacy-ffi` to expose an
+experimental subset of desktop `glBegin`/`glEnd`, vertex, color, texture
+coordinate and matrix functions. The feature is **off in all standard APKs**.
+This is not a complete OpenGL API; do not enable it in Minecraft and expect it
+to work. No GPU draw backend or EGL integration is included in the ABI.
+
+An explicit host must create state with `proton_legacy_create`, and bind it on
+the thread with `proton_legacy_bind`, providing a synchronous draw callback and
+user pointer. It must bind/unbind alongside the real EGL context, unbind before
+context switching/destruction and destroy the legacy state after unbinding. The
+callback receives GLES primitive mode, a pointer to `immediate::Vertex` (C
+layout: four f32 clip coordinates, four f32 color values, four f32 homogeneous
+texture coordinates), count and user pointer. It must consume or copy the data
+before returning, never unwind, and save/restore any GLES state it changes. It
+returns nonzero on success. Any host pointer and callback must remain valid until
+unbind. The host is responsible for compiling shaders, uploading geometry,
+drawing and selecting the texture, plus real EGL lifecycle/context loss.
+Zalith does not currently perform any of these steps.
+
+The Linux smoke example supports `PROTON_TEST_LEGACY_FFI=1` with an explicitly
+feature-enabled shim; it drives the ABI through a host callback, then draws a
+textured quad with the current GLES provider. This is an isolated test, not a
+Minecraft compatibility or performance result.

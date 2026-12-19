@@ -1,13 +1,19 @@
 //! Explicit context ownership for experimental legacy state.
 //!
-//! This registry is a Rust prototype. It is not connected to EGL, GL entry
-//! points or any launcher. An embedding host must tie creation/destruction to
-//! real EGL context lifetime, including external destruction and context loss.
+//! This registry is a Rust prototype. It is not connected to EGL or any launcher.
+//! The opt-in legacy FFI uses it only when explicitly bound by a host. An
+//! embedding host must tie creation/destruction to real EGL context lifetime,
+//! including external destruction and context loss.
 use crate::immediate::Recorder;
 use std::{collections::HashMap, marker::PhantomData, rc::Rc, sync::{Arc, Mutex}, thread::{self, ThreadId}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ContextId(u64);
+#[cfg(feature = "experimental-legacy-ffi")]
+impl ContextId {
+    pub(crate) fn from_raw(id: u64) -> Self { Self(id) }
+    pub(crate) fn raw(self) -> u64 { self.0 }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextError { NotFound, AlreadyBound, ThreadAlreadyBound, IdExhausted, OutOfMemory, Poisoned }
 struct Entry { owner: Option<ThreadId>, recorder: Recorder }

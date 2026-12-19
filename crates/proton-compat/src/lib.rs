@@ -13,6 +13,8 @@ mod shader;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
+#[cfg(feature = "experimental-legacy-ffi")]
+mod legacy_ffi;
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;
@@ -46,8 +48,9 @@ fn system_backend() -> Backend {
     { Backend::System(0) }
 }
 
-fn record_error() {
-    SHIM_ERROR.with(|error| { if error.get() == GL_NO_ERROR { error.set(GL_INVALID_OPERATION); } });
+fn record_error() { record_error_code(GL_INVALID_OPERATION); }
+fn record_error_code(code: u32) {
+    SHIM_ERROR.with(|error| { if error.get() == GL_NO_ERROR { error.set(code); } });
 }
 /// Resolve a NUL-terminated symbol from the selected backend, returning 0 when
 /// unavailable. The backend is selected on the first lookup and never unloaded.

@@ -25,6 +25,15 @@ impl Matrix {
         Self(result)
     }
 
+    /// Transform a homogeneous column vector without perspective division.
+    pub fn transform(self, vector: [f64; 4]) -> [f64; 4] {
+        let mut result = [0.; 4];
+        for (row, value) in result.iter_mut().enumerate() {
+            *value = (0..4).map(|col| self.0[col * 4 + row] * vector[col]).sum();
+        }
+        result
+    }
+
     pub fn translation(x: f64, y: f64, z: f64) -> Self {
         let mut m = Self::IDENTITY;
         m.0[12] = x; m.0[13] = y; m.0[14] = z;
