@@ -1,14 +1,103 @@
 # Proton Renderer
 
-Proton is an early Rust rendering-engine prototype, **not yet a usable Minecraft
-renderer**. It contains a resource-aware render graph, CPU opaque-block chunk
-meshing, sparse chunk storage and a bounded CPU meshing worker, plus GLES
-triangle, debug-colored and atlas-textured world drawing with frustum culling and
-GLES capability probing.
-It does not yet load Minecraft worlds, texture assets, shader packs or launchers.
-A [Zalith Launcher 2 plugin prototype](zalith-plugin/README.md) is under
-construction; it is not discoverable by default and cannot run Minecraft. See
-[architecture and roadmap](docs/architecture.md), and [integration guide](docs/rendering.md).
+Proton Renderer is a Rust-based **work-in-progress renderer and Zalith plugin**.
+It is **not currently a usable Minecraft renderer**. The goal is a plugin,
+not a replacement launcher, supporting Minecraft 1.0 through 26.4.1 where the
+Minecraft release, launcher, Java runtime, device and graphics driver allow it.
+No version in that range is currently verified to launch with Proton. Universal
+compatibility or crash-free operation on all devices cannot be guaranteed.
+
+> **Known blocker:** Minecraft 1.12.2 has been reported to crash with
+> `GL11 not supported` at `ContextCapabilities.initAllStubs` on a PowerVR
+> GE8300 / Android 9 device using LWJGL 2.9.4, `LIBGL_ES=2` and
+> `POJAV_RENDERER=opengles2`. The crash has **not been fixed or reproduced on
+> the device by the project**. The current library forwards the real GLES
+> version string and lacks much desktop GL 1.1 functionality. LWJGL's desktop
+> capability detection and the missing compatibility implementation are likely
+> involved, but the report alone does not establish the complete root cause.
+
+The normal plugin build is intentionally **not discoverable** in Zalith. An
+[older experimental debug prerelease](https://github.com/kushaladhikari982648-lgtm/Proton-renderer/releases/tag/nightly-20261219-6578502)
+was made discoverable for testing, but **cannot be considered a working Minecraft
+renderer**, predates recent changes, and should not be used to judge performance.
+It is a single prerelease, not an automatically published nightly build.
+
+## What is implemented and tested
+
+These are prototype components and targeted fixes, **not proof that Minecraft
+launches or runs**:
+
+- A Zalith legacy/FCL-style plugin APK descriptor and Android build and validation
+  scripts. CI has built and checked a nondiscoverable debug APK for `arm64-v8a`
+  and `armeabi-v7a`; launcher installation and game loading remain unverified.
+- A Rust GLES forwarding library, `libproton_renderer.so`, with GLES core exports,
+  desktop `glClearDepth` and `glDepthRange` conversions, and lookup for exported
+  shim functions. Exported functions do not imply underlying driver support or
+  desktop GL compatibility. Custom resolver results are not cached across
+  contexts, and missing function lookups can be retried.
+- An **opt-in experimental** legacy immediate-mode recorder, context registry,
+  selected matrix, vertex, color and texture-coordinate calls, and an explicit
+  host/GLES drawing bridge. This is not wired into Zalith's EGL lifecycle and is
+  not a complete GL 1.1 implementation.
+- Experimental legacy drawing restores the program, array-buffer and texture
+  bindings it changes. It does **not** restore vertex attribute state; the host
+  remains responsible for that state and context ownership.
+- A narrowly scoped, opt-in GLSL 1.50 source adaptation experiment; it is not a
+  general desktop shader translator and is not enabled in the plugin.
+- Prototype render graph, chunk meshing and storage, bounded worker, frustum
+  culling, and GLES triangle and textured world rendering. These do not load
+  Minecraft worlds or assets.
+- Rust workspace and experimental-feature tests and Clippy have passed. An
+  offscreen ANGLE/SwiftShader GLES 3.1 software test passed pixel readback,
+  selected shader and legacy drawing tests. It is **not** a native GLES 2,
+  PowerVR, Android, Zalith or Minecraft launch test. Miri has not been run.
+
+## In progress and what still needs fixing
+
+The items below are development work, **not completed fixes**, and no background
+job or automatic release is implied:
+
+1. **GL11 launch crash and desktop OpenGL:** reproduce with the affected
+   launcher/runtime, capture EGL and GL version/provider details, implement and
+   test the missing desktop GL 1.1 entry points and their actual behavior, and
+   ensure LWJGL capability detection accurately reflects the implementation. Do
+   not spoof a desktop version or use empty stubs to mask missing functionality.
+2. **Launcher and EGL integration:** connect context creation, make-current,
+   thread switching, surface changes, context loss and destruction to the
+   renderer's state; make GL procedure resolution use the same provider as EGL.
+   Confirm behavior for the actual Zalith and LWJGL versions in use.
+3. **GL state and resource safety:** preserve all state touched by compatibility
+   draws, including vertex attributes and VAOs, and validate resource lifetime,
+   cleanup, error handling and multithreaded context ownership.
+4. **Desktop graphics and shaders:** implement the fixed-function features,
+   client arrays, display lists, textures and modern desktop GL/GLSL behavior
+   actually required by each target version. GLES 2 devices need a supported
+   fallback; higher GLES versions cannot be assumed on every device.
+5. **Plugin packaging and release:** test discovery, installation, ABI matching,
+   signing, upgrades and loading on real Android devices. Keep discovery disabled
+   until a renderer can pass the launch and stability gates. Do not present the
+   standalone diagnostic app as a plugin.
+
+## Roadmap
+
+- **First launch target:** Minecraft 1.12.2 with Zalith and LWJGL 2 on the reported
+  PowerVR GE8300 / Android 9 device. Fix the GL11 failure, reach a world, exercise
+  rendering and lifecycle changes, and collect logs and crash evidence.
+- **Version coverage:** add and test earlier and later Minecraft versions in
+  stages, including their actual Java, LWJGL, desktop GL and shader requirements.
+  The requested 1.0–26.4.1 range is a goal, **not a support claim**.
+- **Device coverage:** test real low-end and other physical GPUs, including
+  genuine GLES 2 and GLES 3 implementations; add device-specific fallbacks only
+  after validation. ARM64 and ARMv7 builds alone do not establish compatibility.
+- **Quality and performance:** add adaptive quality, resource management and
+  reproducible physical-device benchmarks against MobileGlues and LTW. Do not
+  claim FPS, memory or startup improvements without controlled measurements.
+- **Future backend:** investigate Vulkan only after the integration and
+  correctness foundations are in place; Vulkan is not implemented today.
+
+Progress is tracked by tested capabilities, not by the existence of an APK.
+See the [plugin details](zalith-plugin/README.md), [architecture](docs/architecture.md),
+[integration guide](docs/rendering.md), and [benchmarking guide](docs/benchmarking.md).
 
 ## Build and test
 
@@ -25,7 +114,8 @@ cargo +nightly miri test -p proton-core
 armeabi-v7a with Rust Android targets, cargo-ndk, and an installed Android NDK;
 it does not package an APK. A separate NativeActivity smoke
 app and debug APK build script are described in [android/README.md](android/README.md).
-Android builds and the app have not yet been verified here.
+Android CI has built and checked debug artifacts; neither the plugin nor the
+standalone diagnostic has been validated as a Minecraft renderer on a device.
 
 The default tests need no GPU. For the opt-in Linux EGL integration smoke test,
 install EGL development libraries and an EGL/GLES implementation (for example
@@ -52,8 +142,9 @@ implementation separately. `cargo clippy --workspace --all-targets --all-feature
 The host owns the context and constructs the `proton_gl::Gl` table. It must
 clear pending GL errors before creating renderers, set framebuffer, viewport and
 other state, and explicitly destroy resources with the owning context current.
-GLES 3 hosts must bind a VAO. GL bindings and attributes are modified and not
-restored. See API safety contracts; after real context loss, abandon the old
+GLES 3 hosts must bind a VAO. Most scene renderers modify GL bindings and
+attributes without restoring them; the experimental legacy backend restores some
+bindings but not vertex attributes. See API safety contracts; after real context loss, abandon the old
 handles instead of issuing GL calls through them.
 
 ## Current limitations
