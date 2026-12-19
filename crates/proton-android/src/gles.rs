@@ -34,6 +34,7 @@ extern "system" {
     fn glTexParameteri(_: u32, _: u32, _: i32);
     fn glTexImage2D(_: u32, _: i32, _: i32, _: i32, _: i32, _: i32, _: u32, _: u32, _: *const c_void);
     fn glUniform1i(_: i32, _: i32);
+    fn glGetIntegerv(_: u32, _: *mut i32);
     fn glGetError() -> u32;
     fn glDrawArrays(_: u32, _: i32, _: i32);
     pub fn glViewport(x: i32, y: i32, width: i32, height: i32);
@@ -74,6 +75,7 @@ pub fn table() -> Gl {
         tex_parameter_i: glTexParameteri,
         tex_image_2d: glTexImage2D,
         uniform_1i: glUniform1i,
+        get_integer_v: glGetIntegerv,
         get_error: glGetError,
         draw_arrays: glDrawArrays,
     }

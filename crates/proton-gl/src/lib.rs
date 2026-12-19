@@ -56,6 +56,7 @@ pub struct Gl {
     pub tex_parameter_i: unsafe extern "system" fn(u32, u32, i32),
     pub tex_image_2d: unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void),
     pub uniform_1i: unsafe extern "system" fn(i32, i32),
+    pub get_integer_v: unsafe extern "system" fn(u32, *mut i32),
     pub get_error: unsafe extern "system" fn() -> u32,
     pub draw_arrays: unsafe extern "system" fn(u32, i32, i32),
 }

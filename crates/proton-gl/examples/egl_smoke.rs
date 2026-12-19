@@ -190,7 +190,8 @@ fn invoke_legacy_ffi(shim: Option<usize>, draw: unsafe extern "system" fn(u32, *
     let begin = load_backend!(shim, "glBegin", unsafe extern "system" fn(u32));
     let color = load_backend!(shim, "glColor4f", unsafe extern "system" fn(f32, f32, f32, f32));
     let texcoord = load_backend!(shim, "glTexCoord4f", unsafe extern "system" fn(f32, f32, f32, f32));
-    let vertex = load_backend!(shim, "glVertex2f", unsafe extern "system" fn(f32, f32));
+    let vertex = load_backend!(shim, "glVertex2fv", unsafe extern "system" fn(*const f32));
+    let color_vec = load_backend!(shim, "glColor4ubv", unsafe extern "system" fn(*const u8));
     let end = load_backend!(shim, "glEnd", unsafe extern "system" fn());
     let error = load_backend!(shim, "glGetError", unsafe extern "system" fn() -> u32);
     // SAFETY: functions come from the ABI-matched test shim, the caller has a
@@ -204,8 +205,8 @@ fn invoke_legacy_ffi(shim: Option<usize>, draw: unsafe extern "system" fn(u32, *
         matrix_mode(0x1700); translate(0.1, 0., 0.);
         matrix_mode(0x1702); translate(0.5, 0., 0.);
         matrix_mode(0x1700);
-        begin(7); color(1., 1., 1., 1.); texcoord(0.5, 1., 0., 2.);
-        for (x,y) in [(-0.8,-0.8), (0.8,-0.8), (0.8,0.8), (-0.8,0.8)] { vertex(x,y); }
+        begin(7); color(1., 1., 1., 1.); color_vec([255,255,255,255].as_ptr()); texcoord(0.5, 1., 0., 2.);
+        for (x,y) in [(-0.8,-0.8), (0.8,-0.8), (0.8,0.8), (-0.8,0.8)] { vertex([x,y].as_ptr()); }
         end();
         let gl_error = error();
         let released = unbind();
@@ -277,7 +278,31 @@ fn test_legacy_recording(gl: &Gl, shim: Option<usize>, clear: unsafe extern "sys
         read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
         if pixel[0] < 250 || pixel[1] < 250 || pixel[2] < 250 { return Err(format!("untextured legacy pixel: {pixel:?}")); }
         clear(0x4000);
+        // A different buffer and active texture unit must survive a legacy draw.
+        let mut sentinel_buffer = 0;
+        (gl.gen_buffers)(1, &mut sentinel_buffer);
+        (gl.bind_buffer)(0x8892, sentinel_buffer);
+        let mut sentinel_texture = 0;
+        (gl.gen_textures)(1, &mut sentinel_texture);
+        (gl.active_texture)(0x84c0);
+        (gl.bind_texture)(0x0de1, sentinel_texture);
+        (gl.active_texture)(0x84c1);
+        let mut before_program = 0;
+        (gl.get_integer_v)(0x8b8d, &mut before_program);
         renderer.draw_vertices(gl, proton_renderer::immediate::DrawMode::Triangles, &vertices, Some(texture))?;
+        let mut after_program = 0; let mut after_buffer = 0; let mut after_unit = 0;
+        (gl.get_integer_v)(0x8b8d, &mut after_program);
+        (gl.get_integer_v)(0x8894, &mut after_buffer);
+        (gl.get_integer_v)(0x84e0, &mut after_unit);
+        if before_program != after_program || after_buffer as u32 != sentinel_buffer || after_unit != 0x84c1 {
+            return Err(format!("legacy draw did not restore program/buffer/texture unit: {after_program}, {after_buffer}, {after_unit:x}"));
+        }
+        (gl.active_texture)(0x84c0);
+        let mut after_texture = 0;
+        (gl.get_integer_v)(0x8069, &mut after_texture);
+        if after_texture as u32 != sentinel_texture { return Err(format!("legacy draw did not restore texture binding: {after_texture}")); }
+        (gl.delete_textures)(1, &sentinel_texture);
+        (gl.delete_buffers)(1, &sentinel_buffer);
         read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
         if pixel[0] > 5 || pixel[1] < 250 || pixel[2] > 5 { return Err(format!("textured legacy pixel: {pixel:?}")); }
         if std::env::var_os("PROTON_TEST_LEGACY_FFI").is_some() {
@@ -350,6 +375,7 @@ fn run(version: i32) -> Result<(), String> {
         tex_parameter_i: load_backend!(shim, "glTexParameteri", unsafe extern "system" fn(u32, u32, i32)),
         tex_image_2d: load_backend!(shim, "glTexImage2D", unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void)),
         uniform_1i: load_backend!(shim, "glUniform1i", unsafe extern "system" fn(i32, i32)),
+        get_integer_v: load_backend!(shim, "glGetIntegerv", unsafe extern "system" fn(u32, *mut i32)),
         get_uniform_location: load_backend!(shim, "glGetUniformLocation", unsafe extern "system" fn(u32, *const c_char) -> i32), uniform_matrix_4fv: load_backend!(shim, "glUniformMatrix4fv", unsafe extern "system" fn(i32, i32, u8, *const f32)), get_error: load_backend!(shim, "glGetError", unsafe extern "system" fn() -> u32), draw_arrays: load_backend!(shim, "glDrawArrays", unsafe extern "system" fn(u32, i32, i32)),
     };
     let viewport = load_backend!(shim, "glViewport", unsafe extern "system" fn(i32,i32,i32,i32));

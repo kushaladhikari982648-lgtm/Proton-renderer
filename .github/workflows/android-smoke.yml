@@ -26,6 +26,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Check procedure table is current
+        run: python3 scripts/generate-gl-proc-table.py --check
       - name: Test Rust workspace
         run: ./.github/scripts/ci-run.sh cargo test --workspace
       - name: Test experimental legacy ABI
@@ -61,7 +63,7 @@ jobs:
           ./.github/scripts/ci-run.sh cargo ndk -t arm64-v8a -t armeabi-v7a -o /tmp/proton-legacy-abi build -p proton-compat --release --features experimental-legacy-ffi
           for abi in arm64-v8a armeabi-v7a; do
             "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -Ws "/tmp/proton-legacy-abi/$abi/libproton_renderer.so" > "/tmp/proton-$abi.symbols"
-            for symbol in proton_legacy_create proton_legacy_bind glBegin glEnd glTexCoord4f; do
+            for symbol in proton_legacy_create proton_legacy_bind glBegin glEnd glTexCoord4f glVertex2fv glColor4ubv; do
               grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "/tmp/proton-$abi.symbols"
             done
           done

@@ -2,7 +2,7 @@
 //!
 //! This only handles unlit vertex colors and one optional 2D texture, using
 //! clip-space positions already computed by `proton-compat`. It does not
-//! implement fixed-function OpenGL, restore caller GL state, integrate with EGL
+//! implement fixed-function OpenGL, restore vertex attribute state, integrate with EGL
 //! lifecycle, or make Minecraft compatible. The caller owns context state and
 //! is responsible for all draw state, including viewport, depth, blending,
 //! culling, texture settings, vertex-array objects and GL error handling.
@@ -68,9 +68,8 @@ impl LegacyRenderer {
 
     /// Stream and draw vertices. `texture` is the host-owned GLES texture name;
     /// `None` uses vertex color alone. Output follows the caller's existing
-    /// viewport, framebuffer and raster state. This modifies the current program,
-    /// array-buffer binding, vertex attributes 0–2, active texture unit and
-    /// texture-unit-zero binding; **no state is restored**.
+    /// viewport, framebuffer and raster state. It restores program, array-buffer
+    /// and texture bindings but **does not restore vertex attributes 0–2**.
     ///
     /// # Safety
     /// The creating GLES context and matching table must be current and the
@@ -88,6 +87,20 @@ impl LegacyRenderer {
         // pointers are offsets into the newly bound buffer, not CPU pointers.
         unsafe {
             if (gl.get_error)() != 0 { return Err("GL error pending before legacy draw".into()); }
+            let mut old_program = 0; let mut old_buffer = 0;
+            (gl.get_integer_v)(0x8b8d, &mut old_program); // CURRENT_PROGRAM
+            (gl.get_integer_v)(0x8894, &mut old_buffer); // ARRAY_BUFFER_BINDING
+            let mut old_active = 0; let mut old_texture = 0;
+            if texture.is_some() {
+                (gl.get_integer_v)(0x84e0, &mut old_active); // ACTIVE_TEXTURE
+                (gl.active_texture)(0x84c0);
+                (gl.get_integer_v)(0x8069, &mut old_texture); // TEXTURE_BINDING_2D
+            }
+            let error = (gl.get_error)();
+            if error != 0 {
+                if texture.is_some() { (gl.active_texture)(old_active as u32); }
+                return Err(format!("GL error saving legacy state: 0x{error:x}"));
+            }
             (gl.bind_buffer)(ARRAY_BUFFER, self.buffer);
             (gl.buffer_data)(ARRAY_BUFFER, bytes, vertices.as_ptr().cast(), STREAM_DRAW);
             (gl.use_program)(self.program);
@@ -100,8 +113,17 @@ impl LegacyRenderer {
             (gl.uniform_1i)(self.use_texture, i32::from(texture.is_some()));
             if let Some(texture) = texture { (gl.active_texture)(0x84c0); (gl.bind_texture)(0x0de1, texture); }
             (gl.draw_arrays)(mode, 0, count);
-            let error = (gl.get_error)();
-            if error != 0 { return Err(format!("GL error during legacy draw: 0x{error:x}")); }
+            let draw_error = (gl.get_error)();
+            (gl.use_program)(old_program as u32);
+            (gl.bind_buffer)(ARRAY_BUFFER, old_buffer as u32);
+            if texture.is_some() {
+                (gl.active_texture)(0x84c0);
+                (gl.bind_texture)(0x0de1, old_texture as u32);
+                (gl.active_texture)(old_active as u32);
+            }
+            let restore_error = (gl.get_error)();
+            if draw_error != 0 { return Err(format!("GL error during legacy draw: 0x{draw_error:x}; restore error: 0x{restore_error:x}")); }
+            if restore_error != 0 { return Err(format!("GL error restoring legacy state: 0x{restore_error:x}")); }
             Ok(())
         }
     }
@@ -119,11 +141,10 @@ impl LegacyRenderer {
     ///
     /// # Safety
     /// The creating GLES context and matching table must be current, with no
-    /// concurrent use and no external deletion of this pipeline's names. This
-    /// changes the current program to zero.
+    /// concurrent use and no external deletion of this pipeline's names.
     pub unsafe fn destroy(self, gl: &Gl) {
         // SAFETY: caller guarantees the owning context and exclusive ownership.
-        unsafe { (gl.use_program)(0); (gl.delete_buffers)(1, &self.buffer); (gl.delete_program)(self.program); }
+        unsafe { (gl.delete_buffers)(1, &self.buffer); (gl.delete_program)(self.program); }
     }
 }
 

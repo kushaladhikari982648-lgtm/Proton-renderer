@@ -246,6 +246,150 @@ pub unsafe extern "system" fn glTexCoord2f(s: f32,t: f32) { apply(|r| { r.tex_co
 #[no_mangle]
 pub unsafe extern "system" fn glTexCoord4f(s: f32,t: f32,r: f32,q: f32) { apply(|state| { state.tex_coord([s as f64,t as f64,r as f64,q as f64]); Ok(()) }); }
 
+
+// Pointer variants used by desktop GL callers. They copy only the documented
+// number of elements and reuse the scalar path, including context validation.
+/// # Safety
+/// A legacy context must be bound; `v` must point to 2 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex2fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 2 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 2) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex2f(a[0], a[1]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 3 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex3fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 3 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 3) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex3f(a[0], a[1], a[2]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 4 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex4fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 4 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 4) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex4f(a[0], a[1], a[2], a[3]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 2 readable f64 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex2dv(v: *const f64) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 2 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 2) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex2d(a[0], a[1]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 3 readable f64 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex3dv(v: *const f64) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 3 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 3) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex3d(a[0], a[1], a[2]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 4 readable f64 values.
+#[no_mangle]
+pub unsafe extern "system" fn glVertex4dv(v: *const f64) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 4 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 4) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glVertex4d(a[0], a[1], a[2], a[3]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 3 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glColor3fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 3 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 3) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glColor3f(a[0], a[1], a[2]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 3 readable u8 values.
+#[no_mangle]
+pub unsafe extern "system" fn glColor3ubv(v: *const u8) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 3 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 3) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glColor3ub(a[0], a[1], a[2]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 4 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glColor4fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 4 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 4) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glColor4f(a[0], a[1], a[2], a[3]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 4 readable u8 values.
+#[no_mangle]
+pub unsafe extern "system" fn glColor4ubv(v: *const u8) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 4 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 4) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glColor4ub(a[0], a[1], a[2], a[3]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 1 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glTexCoord1fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 1 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 1) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glTexCoord1f(a[0]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 2 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glTexCoord2fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 2 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 2) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glTexCoord2f(a[0], a[1]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 3 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glTexCoord3fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 3 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 3) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glTexCoord3f(a[0], a[1], a[2]) };
+}
+/// # Safety
+/// A legacy context must be bound; `v` must point to 4 readable f32 values.
+#[no_mangle]
+pub unsafe extern "system" fn glTexCoord4fv(v: *const f32) {
+    if v.is_null() { record_error_code(INVALID_VALUE); return; }
+    // SAFETY: the caller supplies 4 initialized elements.
+    let a = unsafe { std::slice::from_raw_parts(v, 4) };
+    // SAFETY: the caller also guarantees a bound legacy context.
+    unsafe { glTexCoord4f(a[0], a[1], a[2], a[3]) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,9 +413,9 @@ mod tests {
             assert_eq!(proton_legacy_bind(id,Some(capture),(&mut out as *mut Vec<Vertex>).cast()),1);
             glMatrixMode(0x1700); glLoadMatrixd(Matrix::IDENTITY.0.as_ptr()); glTranslatef(0.25,0.,0.);
             glMatrixMode(0x1702); glTranslatef(0.5,0.,0.);
-            glColor4ub(255,128,0,255); glTexCoord2f(0.25,0.5);
+            glColor4ubv([255,128,0,255].as_ptr()); glTexCoord2fv([0.25,0.5].as_ptr());
             glBegin(7);
-            glVertex3d(-0.5,-0.5,0.); glVertex2f(0.5,-0.5); glVertex2f(0.5,0.5); glVertex2f(-0.5,0.5);
+            glVertex3dv([-0.5,-0.5,0.].as_ptr()); glVertex2fv([0.5,-0.5].as_ptr()); glVertex2f(0.5,0.5); glVertex2f(-0.5,0.5);
             glEnd();
             assert_eq!(out.len(),6);
             assert_eq!(out[0].position,[-0.25,-0.5,0.,1.]);
@@ -282,6 +426,8 @@ mod tests {
             assert_eq!(SHIM_ERROR.with(|e| e.replace(0)),INVALID_OPERATION);
             glMatrixMode(0xffff);
             assert_eq!(SHIM_ERROR.with(|e| e.replace(0)),INVALID_ENUM);
+            glVertex3fv(std::ptr::null());
+            assert_eq!(SHIM_ERROR.with(|e| e.replace(0)),INVALID_VALUE);
             glLoadMatrixd(std::ptr::null());
             assert_eq!(SHIM_ERROR.with(|e| e.replace(0)),INVALID_VALUE);
             assert_eq!(proton_legacy_destroy(id),0);

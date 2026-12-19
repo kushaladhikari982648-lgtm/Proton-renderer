@@ -73,15 +73,31 @@ fn lookup(name: &'static [u8]) -> usize {
     }
 }
 
+// Custom resolvers can depend on the current context/thread. Never cache their
+// result globally. For a system library, cache only successful lookups: a
+// missing symbol must not permanently poison a wrapper's dispatch slot.
+fn dispatch(name: &'static [u8], entry: &OnceLock<usize>) -> usize {
+    match BACKEND.get_or_init(system_backend) {
+        Backend::Custom(_) => lookup(name),
+        Backend::System(_) => {
+            if let Some(&address) = entry.get() { return address; }
+            let address = lookup(name);
+            if address != 0 { let _ = entry.set(address); }
+            address
+        }
+    }
+}
+
 /// Set a host resolver before **any** forwarded call. Returns 1 on success, 0
 /// for a null pointer or if a backend is already selected. Zalith itself does
 /// not currently call this function; without a host it uses system GLESv2.
 ///
 /// # Safety
 /// The resolver must be callable concurrently for the life of the process and
-/// return null or a valid, stable GLES function pointer matching the requested
-/// symbol and ABI. It must not unwind or recursively enter these wrappers. It
-/// must resolve functions for the same GLES provider as the active EGL context.
+/// return null or a valid GLES function pointer matching the requested symbol and
+/// ABI for the calling thread and current context. It must not unwind or
+/// recursively enter these wrappers. It must resolve functions for the same
+/// GLES provider as the active EGL context.
 #[no_mangle]
 pub unsafe extern "C" fn proton_renderer_set_resolver(resolver: Option<Resolver>) -> i32 {
     match resolver { Some(r) if BACKEND.set(Backend::Custom(r)).is_ok() => 1, _ => 0 }
@@ -92,7 +108,8 @@ pub unsafe extern "C" fn proton_renderer_set_resolver(resolver: Option<Resolver>
 #[no_mangle]
 pub extern "C" fn proton_renderer_abi_version() -> u32 { 1 }
 
-// Each wrapper caches an explicitly typed pointer after the first lookup. A
+// System library pointers are cached only on success. Custom resolver pointers
+// are resolved on each call because they can depend on the current context. A
 // missing function records a thread-local GL_INVALID_OPERATION and returns a
 // safe default. It cannot emulate desktop functions absent from the library.
 macro_rules! forward {
@@ -104,7 +121,7 @@ macro_rules! forward {
         pub unsafe extern "system" fn $name($($arg: $ty),*) {
             type Entry = unsafe extern "system" fn($($ty),*);
             static ENTRY: OnceLock<usize> = OnceLock::new();
-            let address = *ENTRY.get_or_init(|| lookup(concat!(stringify!($name), "\0").as_bytes()));
+            let address = dispatch(concat!(stringify!($name), "\0").as_bytes(), &ENTRY);
             if address == 0 { record_error(); return; }
             // SAFETY: the symbol and backend resolver must match this GLES ABI.
             let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
@@ -121,7 +138,7 @@ macro_rules! forward {
         pub unsafe extern "system" fn $name($($arg: $ty),*) -> $ret {
             type Entry = unsafe extern "system" fn($($ty),*) -> $ret;
             static ENTRY: OnceLock<usize> = OnceLock::new();
-            let address = *ENTRY.get_or_init(|| lookup(concat!(stringify!($name), "\0").as_bytes()));
+            let address = dispatch(concat!(stringify!($name), "\0").as_bytes(), &ENTRY);
             if address == 0 { record_error(); return $fallback; }
             // SAFETY: GLES defines this symbol's signature as Entry; the custom
             // resolver contract requires the same ABI. The backend stays loaded.
@@ -143,7 +160,7 @@ pub unsafe extern "system" fn glGetError() -> u32 {
     if pending != GL_NO_ERROR { return pending; }
     type Entry = unsafe extern "system" fn() -> u32;
     static ENTRY: OnceLock<usize> = OnceLock::new();
-    let address = *ENTRY.get_or_init(|| lookup(b"glGetError\0"));
+    let address = dispatch(b"glGetError\0", &ENTRY);
     if address == 0 { return GL_INVALID_OPERATION; }
     // SAFETY: lookup provides the GLES glGetError entry and retains its library.
     let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
@@ -199,7 +216,7 @@ forward!(glCreateShader(kind: u32) -> u32, 0);
 pub unsafe extern "system" fn glShaderSource(shader: u32, count: i32, strings: *const *const c_char, lengths: *const i32) {
     type Entry = unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32);
     static ENTRY: OnceLock<usize> = OnceLock::new();
-    let address = *ENTRY.get_or_init(|| lookup(b"glShaderSource\0"));
+    let address = dispatch(b"glShaderSource\0", &ENTRY);
     if address == 0 { record_error(); return; }
     // SAFETY: the backend contract supplies the actual GLES function signature
     // and the selected shared library remains loaded throughout the process.
@@ -272,11 +289,38 @@ forward!(glTexParameteri(target: u32, pname: u32, value: i32));
 forward!(glTexImage2D(target: u32, level: i32, internal: i32, width: i32, height: i32, border: i32, format: u32, kind: u32, pixels: *const c_void));
 
 include!("gles_generated.rs");
+include!("proc_generated.rs");
+
+/// Return a pointer to a shim-exported entry point, or null for unknown names.
+/// This does not claim that the current GLES provider supports the function.
+///
+/// # Safety
+/// `name` must be null or point to a valid NUL-terminated byte string. A caller
+/// must use the exact function ABI and check the actual context capabilities.
+#[no_mangle]
+pub unsafe extern "system" fn glXGetProcAddress(name: *const u8) -> *const c_void {
+    if name.is_null() { return std::ptr::null(); }
+    // SAFETY: the caller supplies a valid NUL-terminated procedure name.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.cast()) };
+    shim_proc(name.to_bytes())
+}
+
+/// ARB spelling of [`glXGetProcAddress`].
+///
+/// # Safety
+/// The pointer and returned function have the same requirements as above.
+#[no_mangle]
+pub unsafe extern "system" fn glXGetProcAddressARB(name: *const u8) -> *const c_void {
+    // SAFETY: identical contract to glXGetProcAddress.
+    unsafe { glXGetProcAddress(name) }
+}
+
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::CStr, sync::atomic::{AtomicU32, Ordering}};
+    use std::{ffi::CStr, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
+    static DRAW_AVAILABLE: AtomicBool = AtomicBool::new(false);
     static CLEAR: AtomicU32 = AtomicU32::new(0);
     static CLEAR_DEPTH: AtomicU32 = AtomicU32::new(0);
     static RANGE_NEAR: AtomicU32 = AtomicU32::new(0);
@@ -287,6 +331,7 @@ mod tests {
         RANGE_FAR.store(far.to_bits(), Ordering::SeqCst);
     }
     unsafe extern "system" fn clear(mask: u32) { CLEAR.store(mask, Ordering::SeqCst); }
+    unsafe extern "system" fn draw(_mode: u32, _first: i32, count: i32) { CLEAR.store(count as u32, Ordering::SeqCst); }
     unsafe extern "system" fn error() -> u32 { 0 }
     unsafe extern "system" fn version(_name: u32) -> *const u8 { b"OpenGL ES mock\0".as_ptr() }
     unsafe extern "system" fn get_string_i(name: u32, index: u32) -> *const u8 {
@@ -311,6 +356,7 @@ mod tests {
         // SAFETY: wrapper provides static NUL-terminated symbol names.
         match unsafe { CStr::from_ptr(name) }.to_bytes() {
             b"glClear" => clear as *const c_void,
+            b"glDrawArrays" if DRAW_AVAILABLE.load(Ordering::SeqCst) => draw as *const c_void,
             b"glClearDepthf" => clear_depth as *const c_void,
             b"glDepthRangef" => depth_range as *const c_void,
             b"glGetError" => error as *const c_void,
@@ -321,6 +367,21 @@ mod tests {
             _ => std::ptr::null(),
         }
     }
+    #[test]
+    fn procedure_lookup_only_returns_shim_exports() {
+        // SAFETY: all names below are valid NUL-terminated constants.
+        unsafe {
+            assert_eq!(glXGetProcAddress(b"glClear\0".as_ptr()), glClear as *const () as *const c_void);
+            assert_eq!(glXGetProcAddressARB(b"glClearDepth\0".as_ptr()), glClearDepth as *const () as *const c_void);
+            assert_eq!(glXGetProcAddress(b"glNotARealFunction\0".as_ptr()), std::ptr::null());
+            assert_eq!(glXGetProcAddress(std::ptr::null()), std::ptr::null());
+            #[cfg(feature = "experimental-legacy-ffi")]
+            assert_eq!(glXGetProcAddress(b"glBegin\0".as_ptr()), legacy_ffi::glBegin as *const () as *const c_void);
+            #[cfg(not(feature = "experimental-legacy-ffi"))]
+            assert!(glXGetProcAddress(b"glBegin\0".as_ptr()).is_null());
+        }
+    }
+
     #[test]
     fn source_collection_supports_mixed_lengths_and_limits() {
         let a = b"#version ";
@@ -371,6 +432,16 @@ mod tests {
             glDrawArrays(0,0,3);
             let other = std::thread::spawn(|| glGetError()).join().unwrap();
             assert_eq!(other, GL_NO_ERROR);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            // A function unavailable before a context is ready can become
+            // available later; a missing lookup must not be cached forever.
+            DRAW_AVAILABLE.store(true, Ordering::SeqCst);
+            glDrawArrays(0, 0, 17);
+            assert_eq!(CLEAR.load(Ordering::SeqCst), 17);
+            assert_eq!(glGetError(), GL_NO_ERROR);
+            // A resolver may also stop providing it after a context switch.
+            DRAW_AVAILABLE.store(false, Ordering::SeqCst);
+            glDrawArrays(0, 0, 3);
             assert_eq!(glGetError(), GL_INVALID_OPERATION);
         }
     }

@@ -113,7 +113,7 @@ impl LegacyHost {
     /// # Safety
     /// The creating GLES context and its matching table must be current on this
     /// thread, with no concurrent or reentrant calls and no external deletion of
-    /// its GPU names. This changes the current GLES program to zero.
+    /// its GPU names.
     pub unsafe fn destroy(mut self) -> Result<(), String> {
         if self.bound { self.unbind()?; }
         let id = self.id.ok_or("legacy host already destroyed")?;

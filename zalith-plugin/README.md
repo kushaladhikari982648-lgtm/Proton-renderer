@@ -12,14 +12,19 @@ exports GLES core 2.0 through 3.2 ABI forwarders to the system GLES driver.
 These entry points only work when the current provider implements them; an
 exported symbol is **not** a capability claim.
 It returns the driver's actual version and does not claim desktop OpenGL. It
-has no EGL implementation, general desktop GL translation, GLX/procedure lookup,
-legacy fixed function, general shader translation, or Minecraft support. Two
+has no EGL implementation, general desktop GL translation, complete GLX support,
+legacy fixed function, general shader translation, or Minecraft support. Its
+`glXGetProcAddress` and `glXGetProcAddressARB` return shim wrapper addresses only;
+they are not proof of driver or desktop GL capability. Two
 desktop depth functions are translated to their GLES float equivalents; this is
 only a small initial part of a compatibility layer. Android
 launcher GL/EGL library loading and same-provider behavior have not been tested.
 When system GLES is not the active provider (e.g. ANGLE), forwarding to it is
 not valid. A host can explicitly provide a resolver **before any call** using
-`proton_renderer_set_resolver`, but Zalith has not been shown to call it.
+`proton_renderer_set_resolver`, but Zalith has not been shown to call it. Custom resolver results are
+resolved per call rather than cached across contexts; a missing symbol can be
+retried. This does not select the right provider automatically, and the system
+backend selection itself is still process-wide.
 
 ## Protocol and scope
 
@@ -64,6 +69,7 @@ are generated from Khronos OpenGL-Registry `xml/gl.xml`, revision
 
 ```sh
 python3 scripts/generate-gles-exports.py /path/to/OpenGL-Registry/xml/gl.xml
+python3 scripts/generate-gl-proc-table.py
 ```
 
 Only core GLES commands are included, not desktop OpenGL commands or extension
@@ -152,10 +158,13 @@ lifecycle/context loss and preserving all GL state touched by the callback.
 `proton-gl`'s opt-in `legacy-host` feature provides an explicit host and a GLES
 backend for unlit vertex colors and one optional texture. The backend changes
 program, buffer, vertex attributes, and possibly texture state; it does **not**
-restore them. The embedding application must supply a dedicated VAO on GLES 3,
+restore vertex attributes. The backend restores the program, array-buffer and
+texture bindings it changes, but the embedding application must supply a dedicated VAO on GLES 3,
 preserve/restore state, and call create/bind/unbind/destroy around the matching
 EGL context. The host and the desktop entry points must share the **same linked
 instance** of `proton-compat`; loading another copy creates separate registries.
+The experimental ABI includes scalar and pointer-vector variants of selected
+vertex, color and texture-coordinate calls; these do not complete GL 1.1.
 Zalith and the released APK do not currently perform this integration.
 
 The Linux smoke example supports `PROTON_TEST_LEGACY_FFI=1` with an explicitly
