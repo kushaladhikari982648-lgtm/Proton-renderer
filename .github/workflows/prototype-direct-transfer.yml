@@ -1,15 +1,12 @@
 name: One-time prototype direct transfer
 on:
-  workflow_dispatch:
-    inputs:
-      destination:
-        description: 'One-use HTTPS transfer endpoint (does not store APK on GitHub)'
-        required: true
-        type: string
+  push:
+    branches: [arena/50fbaed6-proton-renderer]
 permissions:
   contents: read
 jobs:
   private-test:
+    if: startsWith(github.event.head_commit.message, 'One-time private transfer')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -34,9 +31,10 @@ jobs:
           gradle -p zalith-plugin --no-daemon :app:assembleDebug -PprotonDiscoverable=true
       - name: Verify and transfer directly (no GitHub artifact or release)
         env:
-          TRANSFER_URL: ${{ inputs.destination }}
+          TRANSFER_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
+          TRANSFER_URL="$(printf '%s\n' "$TRANSFER_MESSAGE" | tail -n 1)"
           case "$TRANSFER_URL" in https://8765-*.e2b.app/upload/*) ;; *) echo 'Unexpected transfer host' >&2; exit 1;; esac
           apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
