@@ -194,6 +194,13 @@ fn run(version: i32) -> Result<(), String> {
     let is_buffer = load_backend!(shim, "glIsBuffer", unsafe extern "system" fn(u32) -> u8);
     let is_program = load_backend!(shim, "glIsProgram", unsafe extern "system" fn(u32) -> u8);
     let is_texture = load_backend!(shim, "glIsTexture", unsafe extern "system" fn(u32) -> u8);
+    let desktop_depth = if shim.is_some() {
+        Some((
+            load_backend!(shim, "glClearDepth", unsafe extern "system" fn(f64)),
+            load_backend!(shim, "glDepthRange", unsafe extern "system" fn(f64, f64)),
+            load_backend!(shim, "glGetFloatv", unsafe extern "system" fn(u32, *mut f32)),
+        ))
+    } else { None };
     // SAFETY: EGL is initialized; the pointer is cast only when non-null.
     let get_string_i = unsafe {
         let p = match shim {
@@ -214,6 +221,20 @@ fn run(version: i32) -> Result<(), String> {
     unsafe {
         let mut vao = 0;
         if let Some((gen, bind, _)) = vao_functions { gen(1, &mut vao); bind(vao); }
+        if let Some((clear_depth, depth_range, get_float)) = desktop_depth {
+            clear_depth(0.25);
+            depth_range(-1.0, 0.75);
+            let mut clear_value = [0f32; 1];
+            let mut range = [0f32; 2];
+            get_float(0x0B73, clear_value.as_mut_ptr()); // GL_DEPTH_CLEAR_VALUE
+            get_float(0x0B70, range.as_mut_ptr()); // GL_DEPTH_RANGE
+            if (clear_value[0] - 0.25).abs() > 1e-6 || range[0].abs() > 1e-6 || (range[1] - 0.75).abs() > 1e-6 || (gl.get_error)() != 0 {
+                return Err(format!("desktop depth conversion failed: {clear_value:?}, {range:?}"));
+            }
+            clear_depth(1.0);
+            depth_range(0.0, 1.0);
+            println!("desktop depth calls translated to GLES successfully");
+        }
         if version == 3 && std::env::var_os("PROTON_TEST_GLSL150").is_some() {
             if shim.is_none() { return Err("GLSL 150 test requires PROTON_GLES_SHIM".into()); }
             viewport(0, 0, 64, 64);

@@ -12,8 +12,10 @@ exports GLES core 2.0 through 3.2 ABI forwarders to the system GLES driver.
 These entry points only work when the current provider implements them; an
 exported symbol is **not** a capability claim.
 It returns the driver's actual version and does not claim desktop OpenGL. It
-has no EGL implementation, desktop GL translation, GLX/procedure lookup,
-legacy fixed function, general shader translation, or Minecraft support. Android
+has no EGL implementation, general desktop GL translation, GLX/procedure lookup,
+legacy fixed function, general shader translation, or Minecraft support. Two
+desktop depth functions are translated to their GLES float equivalents; this is
+only a small initial part of a compatibility layer. Android
 launcher GL/EGL library loading and same-provider behavior have not been tested.
 When system GLES is not the active provider (e.g. ANGLE), forwarding to it is
 not valid. A host can explicitly provide a resolver **before any call** using
@@ -91,3 +93,19 @@ README, setting `PROTON_GLES_SHIM` to the resulting shared library and also
 `PROTON_EXPERIMENTAL_GLSL150=1 PROTON_TEST_GLSL150=1`. The test submits a simple
 vertex and fragment shader split across input strings, compiles and links them,
 draws, and checks a pixel. This is not a Minecraft compatibility test.
+
+## Compatibility and performance development
+
+`glClearDepth` and `glDepthRange` now translate desktop double arguments into
+GLES float calls. The matrix math/stack in `crates/proton-compat/src/matrix.rs`
+is unit-tested groundwork only: it is **not wired to GL contexts or draws**.
+Fixed-function rendering still requires per-context state, matrix and attribute
+entry points, shader generation, texture and lighting semantics, client arrays
+and display-list behavior, plus tests against a real desktop GL implementation.
+Modern Minecraft requires a different set of desktop GL and GLSL compatibility
+features. These additions do not make the published APK compatible with either.
+
+`proton-bench` can now report low-percentile FPS and long-frame frequencies
+from externally captured frame intervals (see `docs/benchmarking.md`). There
+are still no Proton Minecraft recordings, FPS improvements or stability claims.
+Measurements must use the same real device and settings as the comparison.

@@ -56,14 +56,23 @@ fn validate_comparable(runs: &[Run]) -> Result<(), String> {
     Ok(())
 }
 #[derive(Debug)]
-struct Stats { fps: f64, p50: f64, p95: f64, p99: f64, stddev: f64 }
+struct Stats { fps: f64, low_1_fps: f64, low_01_fps: f64, p50: f64, p95: f64, p99: f64, stddev: f64, over_33ms_pct: f64, over_50ms_pct: f64 }
 fn stats(frames: &[f64]) -> Stats {
     let mean = frames.iter().sum::<f64>() / frames.len() as f64;
     let stddev = (frames.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / frames.len() as f64).sqrt();
     let mut sorted = frames.to_vec(); sorted.sort_by(f64::total_cmp);
     // Nearest-rank percentiles, with rank starting at one.
     let percentile = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).saturating_sub(1)];
-    Stats { fps: 1000. / mean, p50: percentile(0.50), p95: percentile(0.95), p99: percentile(0.99), stddev }
+    // FPS for the slowest ceil(N/100) and ceil(N/1000) frames, calculated
+    // from total time rather than averaging instantaneous FPS values. Small
+    // runs may contain only one frame in either subset.
+    let slow_fps = |divisor: usize| {
+        let count = (sorted.len() - 1) / divisor + 1;
+        let mean = sorted[sorted.len()-count..].iter().sum::<f64>() / count as f64;
+        1000. / mean
+    };
+    let percentage = |threshold: f64| 100. * frames.iter().filter(|&&ms| ms > threshold).count() as f64 / frames.len() as f64;
+    Stats { fps: 1000. / mean, low_1_fps: slow_fps(100), low_01_fps: slow_fps(1000), p50: percentile(0.50), p95: percentile(0.95), p99: percentile(0.99), stddev, over_33ms_pct: percentage(1000. / 30.), over_50ms_pct: percentage(50.) }
 }
 fn main() {
     if let Err(error) = run() { eprintln!("proton-bench: {error}"); std::process::exit(1); }
@@ -76,12 +85,12 @@ fn run() -> Result<(), String> {
         parse(&data).map_err(|e| format!("{path}: {e}"))
     }).collect::<Result<Vec<_>,_>>()?;
     validate_comparable(&runs)?;
-    println!("renderer\trevision\tframes\tfps\tp50_ms\tp95_ms\tp99_ms\tstddev_ms\tpeak_vram_bytes\tcold_start_ms");
+    println!("renderer\trevision\tframes\tfps\t1pct_low_fps\t0.1pct_low_fps\tp50_ms\tp95_ms\tp99_ms\tstddev_ms\tover_33.33ms_pct\tover_50ms_pct\tpeak_vram_bytes\tcold_start_ms");
     for r in runs {
         let s = stats(&r.frames_ms);
         let vram = r.peak_vram_bytes.map(|n| n.to_string()).unwrap_or_else(|| "unavailable".into());
         let cold = r.cold_start_ms.map(|n| format!("{n:.2}")).unwrap_or_else(|| "unavailable".into());
-        println!("{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}", r.metadata["renderer"], r.metadata["renderer_revision"], r.frames_ms.len(), s.fps, s.p50, s.p95, s.p99, s.stddev, vram, cold);
+        println!("{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}", r.metadata["renderer"], r.metadata["renderer_revision"], r.frames_ms.len(), s.fps, s.low_1_fps, s.low_01_fps, s.p50, s.p95, s.p99, s.stddev, s.over_33ms_pct, s.over_50ms_pct, vram, cold);
     }
     Ok(())
 }
@@ -98,6 +107,21 @@ mod tests {
         assert!(validate_comparable(&[a,b]).is_ok());
         let a = parse(RUN).unwrap(); let b = parse(&RUN.replace("Proton", "Other").replace("# device=d", "# device=other")).unwrap();
         assert!(validate_comparable(&[a,b]).is_err());
+    }
+    #[test]
+    fn slow_frames_and_stutter_thresholds() {
+        let mut frames = vec![10.; 1000];
+        frames[0] = 100.;
+        frames[1] = 50.;
+        frames[2] = 40.;
+        let s = stats(&frames);
+        assert!((s.low_1_fps - 1000. / 26.).abs() < 1e-10);
+        assert_eq!(s.low_01_fps, 10.);
+        assert!((s.over_33ms_pct - 0.3).abs() < 1e-10);
+        assert!((s.over_50ms_pct - 0.1).abs() < 1e-10);
+        let single = stats(&[25.]);
+        assert_eq!(single.low_1_fps, 40.);
+        assert_eq!(single.low_01_fps, 40.);
     }
     #[test]
     fn rejects_invalid_samples_and_metadata() {

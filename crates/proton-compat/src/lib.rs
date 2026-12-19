@@ -10,6 +10,7 @@ use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 
 mod shader;
+pub mod matrix;
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;
@@ -149,6 +150,27 @@ forward!(glGetString(name: u32) -> *const u8, std::ptr::null());
 forward!(glGetIntegerv(name: u32, value: *mut i32));
 forward!(glViewport(x: i32, y: i32, width: i32, height: i32));
 forward!(glClearColor(r: f32, g: f32, b: f32, a: f32));
+
+/// Desktop OpenGL `glClearDepth` mapped to GLES `glClearDepthf`.
+/// Values are clamped to the standard depth interval before conversion.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glClearDepth(depth: f64) {
+    // SAFETY: forwarded function has the same context precondition.
+    unsafe { glClearDepthf(depth.clamp(0.0, 1.0) as f32) };
+}
+
+/// Desktop OpenGL `glDepthRange` mapped to GLES `glDepthRangef`.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glDepthRange(near: f64, far: f64) {
+    // SAFETY: forwarded function has the same context precondition.
+    unsafe { glDepthRangef(near.clamp(0.0, 1.0) as f32, far.clamp(0.0, 1.0) as f32) };
+}
 forward!(glClear(mask: u32));
 forward!(glEnable(cap: u32));
 forward!(glDisable(cap: u32));
@@ -251,6 +273,14 @@ mod tests {
     use super::*;
     use std::{ffi::CStr, sync::atomic::{AtomicU32, Ordering}};
     static CLEAR: AtomicU32 = AtomicU32::new(0);
+    static CLEAR_DEPTH: AtomicU32 = AtomicU32::new(0);
+    static RANGE_NEAR: AtomicU32 = AtomicU32::new(0);
+    static RANGE_FAR: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "system" fn clear_depth(value: f32) { CLEAR_DEPTH.store(value.to_bits(), Ordering::SeqCst); }
+    unsafe extern "system" fn depth_range(near: f32, far: f32) {
+        RANGE_NEAR.store(near.to_bits(), Ordering::SeqCst);
+        RANGE_FAR.store(far.to_bits(), Ordering::SeqCst);
+    }
     unsafe extern "system" fn clear(mask: u32) { CLEAR.store(mask, Ordering::SeqCst); }
     unsafe extern "system" fn error() -> u32 { 0 }
     unsafe extern "system" fn version(_name: u32) -> *const u8 { b"OpenGL ES mock\0".as_ptr() }
@@ -276,6 +306,8 @@ mod tests {
         // SAFETY: wrapper provides static NUL-terminated symbol names.
         match unsafe { CStr::from_ptr(name) }.to_bytes() {
             b"glClear" => clear as *const c_void,
+            b"glClearDepthf" => clear_depth as *const c_void,
+            b"glDepthRangef" => depth_range as *const c_void,
             b"glGetError" => error as *const c_void,
             b"glGetString" => version as *const c_void,
             b"glGetStringi" => get_string_i as *const c_void,
@@ -308,6 +340,13 @@ mod tests {
             assert_eq!(proton_renderer_set_resolver(Some(resolver)), 0);
             glClear(0x4000);
             assert_eq!(CLEAR.load(Ordering::SeqCst), 0x4000);
+            glClearDepth(1.75);
+            assert_eq!(f32::from_bits(CLEAR_DEPTH.load(Ordering::SeqCst)), 1.0);
+            glClearDepth(0.25);
+            assert_eq!(f32::from_bits(CLEAR_DEPTH.load(Ordering::SeqCst)), 0.25);
+            glDepthRange(-0.5, 0.75);
+            assert_eq!(f32::from_bits(RANGE_NEAR.load(Ordering::SeqCst)), 0.0);
+            assert_eq!(f32::from_bits(RANGE_FAR.load(Ordering::SeqCst)), 0.75);
             assert_eq!(CStr::from_ptr(glGetString(0).cast()).to_bytes(), b"OpenGL ES mock");
             assert_eq!(CStr::from_ptr(glGetStringi(0x1f03, 7).cast()).to_bytes(), b"mock_extension");
             assert_eq!(glMapBufferRange(0, 4, 8, 1), std::ptr::NonNull::<u8>::dangling().as_ptr().cast());

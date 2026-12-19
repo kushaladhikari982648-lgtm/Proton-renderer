@@ -70,7 +70,12 @@ thermal state. If multiple inputs have VRAM, their method labels must match.
 Matching labels cannot prove actual equivalence: the experimenter must verify
 settings and methodology. The tool prints a tab-separated table with arithmetic
 mean FPS (1000 / mean frame milliseconds), nearest-rank p50/p95/p99 frame times,
-population standard deviation in milliseconds, and optional VRAM/startup numbers.
+population standard deviation in milliseconds, 1% and 0.1% low FPS, percentages
+of frames over 1000/30 ms and 50 ms, and optional VRAM/startup numbers. The low
+FPS values are 1000 divided by the mean duration of the slowest ceil(1%) or
+ceil(0.1%) frames, respectively—not averages of instantaneous FPS. A short run
+may have only one frame in either group; collect enough frames for meaningful
+results. Thresholds are strictly greater than the stated duration.
 Standard deviation is not variance; the original <2 ms target needs a precisely
 defined metric before it can be assessed. Runs with different frame counts or
 lengths can still be passed in; check duration, warmup and sample size yourself.
