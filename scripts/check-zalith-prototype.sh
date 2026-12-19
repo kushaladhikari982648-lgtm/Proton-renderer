@@ -32,7 +32,7 @@ for abi in arm64-v8a armeabi-v7a; do
   unzip -p "$apk" "lib/$abi/libproton_renderer.so" > "$tmp/$abi.so"
   [[ -s "$tmp/$abi.so" ]] || { echo "Missing native library for $abi" >&2; exit 1; }
   "$readelf" -Ws "$tmp/$abi.so" > "$tmp/$abi.symbols"
-  for symbol in glClear glGetString glGetError proton_renderer_abi_version; do
+  for symbol in glClear glGetString glGetError glGetStringi glMapBufferRange glBindVertexArray glDispatchCompute glDebugMessageCallback proton_renderer_abi_version; do
     grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "$tmp/$abi.symbols" || { echo "$abi missing $symbol" >&2; exit 1; }
   done
   echo "$abi: native library and basic exports present"

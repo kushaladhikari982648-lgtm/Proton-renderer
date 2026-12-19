@@ -1,7 +1,7 @@
 //! Experimental GL ABI boundary for a future Zalith renderer plugin.
 //!
 //! This is **not** a desktop OpenGL implementation. Only a small GLES2-shaped
-//! subset is forwarded; desktop GL, EGL, GLSL translation, and Minecraft are
+//! core is forwarded when provided by GLES; desktop GL, EGL, GLSL translation, and Minecraft are
 //! unsupported. Do not install or advertise this library as a game renderer.
 #![allow(non_snake_case)]
 
@@ -184,6 +184,8 @@ forward!(glBindTexture(target: u32, texture: u32));
 forward!(glTexParameteri(target: u32, pname: u32, value: i32));
 forward!(glTexImage2D(target: u32, level: i32, internal: i32, width: i32, height: i32, border: i32, format: u32, kind: u32, pixels: *const c_void));
 
+include!("gles_generated.rs");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,12 +194,33 @@ mod tests {
     unsafe extern "system" fn clear(mask: u32) { CLEAR.store(mask, Ordering::SeqCst); }
     unsafe extern "system" fn error() -> u32 { 0 }
     unsafe extern "system" fn version(_name: u32) -> *const u8 { b"OpenGL ES mock\0".as_ptr() }
+    unsafe extern "system" fn get_string_i(name: u32, index: u32) -> *const u8 {
+        if name == 0x1f03 && index == 7 { b"mock_extension\0".as_ptr() } else { std::ptr::null() }
+    }
+    unsafe extern "system" fn map_buffer(_target: u32, offset: isize, length: isize, access: u32) -> *mut c_void {
+        assert_eq!((offset, length, access), (4, 8, 1));
+        std::ptr::NonNull::<u8>::dangling().as_ptr().cast()
+    }
+    unsafe extern "system" fn callback(_source: u32, _kind: u32, id: u32, _severity: u32, _len: i32, _message: *const c_char, user: *const c_void) {
+        assert_eq!(id, 42);
+        assert_eq!(user as usize, 123);
+        CLEAR.store(id, Ordering::SeqCst);
+    }
+    unsafe extern "system" fn debug_message_callback(cb: Option<unsafe extern "system" fn(u32, u32, u32, u32, i32, *const c_char, *const c_void)>, user: *const c_void) {
+        if let Some(cb) = cb {
+            // SAFETY: callback is provided by the test with its specified ABI.
+            unsafe { cb(1, 2, 42, 3, 0, std::ptr::null(), user) };
+        }
+    }
     unsafe extern "C" fn resolver(name: *const c_char) -> *const c_void {
         // SAFETY: wrapper provides static NUL-terminated symbol names.
         match unsafe { CStr::from_ptr(name) }.to_bytes() {
             b"glClear" => clear as *const c_void,
             b"glGetError" => error as *const c_void,
             b"glGetString" => version as *const c_void,
+            b"glGetStringi" => get_string_i as *const c_void,
+            b"glMapBufferRange" => map_buffer as *const c_void,
+            b"glDebugMessageCallback" => debug_message_callback as *const c_void,
             _ => std::ptr::null(),
         }
     }
@@ -211,6 +234,18 @@ mod tests {
             glClear(0x4000);
             assert_eq!(CLEAR.load(Ordering::SeqCst), 0x4000);
             assert_eq!(CStr::from_ptr(glGetString(0).cast()).to_bytes(), b"OpenGL ES mock");
+            assert_eq!(CStr::from_ptr(glGetStringi(0x1f03, 7).cast()).to_bytes(), b"mock_extension");
+            assert_eq!(glMapBufferRange(0, 4, 8, 1), std::ptr::NonNull::<u8>::dangling().as_ptr().cast());
+            glDebugMessageCallback(Some(callback), 123usize as *const c_void);
+            assert_eq!(CLEAR.load(Ordering::SeqCst), 42);
+            assert_eq!(glIsBuffer(77), 0); // absent generated boolean function
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert!(glFenceSync(0, 0).is_null()); // absent generated pointer function
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert_eq!(glGetAttribLocation(0, std::ptr::null()), -1);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert_eq!(glClientWaitSync(std::ptr::null_mut(), 0, 0), 0x911d);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
             glDrawArrays(0,0,3);
             assert_eq!(glGetError(), GL_INVALID_OPERATION);
             assert_eq!(glGetError(), GL_NO_ERROR);

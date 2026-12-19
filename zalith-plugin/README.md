@@ -8,7 +8,9 @@ There is no launcher, UI, Minecraft integration, release APK, or performance
 claim here.
 
 `proton-compat` builds `libproton_renderer.so` for both Android ABIs. Its GL ABI
-currently forwards only a small GLES2-shaped subset to the system GLES driver.
+exports GLES core 2.0 through 3.2 ABI forwarders to the system GLES driver.
+These entry points only work when the current provider implements them; an
+exported symbol is **not** a capability claim.
 It returns the driver's actual version and does not claim desktop OpenGL. It
 has no EGL implementation, desktop GL translation, GLX/procedure lookup,
 legacy fixed function, shader translation, or Minecraft support. Android
@@ -51,3 +53,20 @@ Required before any game-testing APK: documented Zalith GL/EGL loading behavior,
 compatible context/provider handling, enough desktop GL and LWJGL entry points,
 GLSL translation, legacy/modern version handling, a real-device test suite, and
 explicit fallback/error behavior. None are proven by the current unit tests.
+
+## Reproducing the GLES ABI wrappers
+
+The GLES core command signatures in `crates/proton-compat/src/gles_generated.rs`
+are generated from Khronos OpenGL-Registry `xml/gl.xml`, revision
+`6af574a14089ccfee87efe230ebcdd8742859813`:
+
+```sh
+python3 scripts/generate-gles-exports.py /path/to/OpenGL-Registry/xml/gl.xml
+```
+
+Only core GLES commands are included, not desktop OpenGL commands or extension
+entry points. They pass arguments straight through without adapting semantics.
+Missing driver functions set a thread-local `GL_INVALID_OPERATION` and return a
+zero/null fallback. Calling code must still check the real context version and
+extensions. Export tests do not prove the driver provides these functions or
+that desktop applications can run.

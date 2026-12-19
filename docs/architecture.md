@@ -22,7 +22,7 @@ stated otherwise.
 - **proton-vk** (future, optional): Vulkan backend behind the same resource and
   scheduling contracts; no claim of GLES feature equivalence.
 - **proton-shader** (future): frontends, validation, lowering and cached output.
-- **proton-compat** (started): experimental partial GLES ABI forwarding; desktop GL translation and per-version adapters remain future work.
+- **proton-compat** (started): experimental GLES core ABI forwarding; desktop GL translation and per-version adapters remain future work.
 - **proton-jni** (future): narrow JNI/launcher boundary and lifecycle handling.
 
 ## Render graph and frame lifecycle
@@ -109,7 +109,7 @@ an unverified target, especially with an empty cache.
 
 A separate `zalith-plugin/` prototype uses the legacy Zalith/FCL renderer
 metadata format and builds a package with `libproton_renderer.so`. Discovery is
-disabled by default. The library forwards only selected GLES-shaped calls and
+disabled by default. The library forwards GLES core ABI calls where the driver provides them and
 must not be used for Minecraft: desktop GL semantics, GLSL translation, dynamic
 procedure resolution, launcher EGL/provider behavior and compatibility tests
 remain unimplemented. See `zalith-plugin/README.md` for source references and

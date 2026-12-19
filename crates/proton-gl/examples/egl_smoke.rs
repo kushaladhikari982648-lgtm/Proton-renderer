@@ -82,17 +82,6 @@ impl Context {
 }
 
 // Each call supplies the exact GLES signature corresponding to its symbol.
-macro_rules! load {
-    ($name:literal, $ty:ty) => {{
-        // SAFETY: a current context exists; `eglGetProcAddress` returns the
-        // named entry point, and the explicitly provided type is its GLES ABI.
-        unsafe {
-            let p = eglGetProcAddress(concat!($name, "\0").as_ptr().cast());
-            if p.is_null() { return Err(format!("missing GL entry point {}", $name)); }
-            std::mem::transmute::<*const c_void, $ty>(p)
-        }
-    }};
-}
 // The optional shim is loaded once and intentionally remains loaded until exit;
 // the GL table's cached function pointers must never outlive its shared object.
 fn optional_shim() -> Result<Option<usize>, String> {
@@ -141,25 +130,28 @@ fn run(version: i32) -> Result<(), String> {
         uniform_1i: load_backend!(shim, "glUniform1i", unsafe extern "system" fn(i32, i32)),
         get_uniform_location: load_backend!(shim, "glGetUniformLocation", unsafe extern "system" fn(u32, *const c_char) -> i32), uniform_matrix_4fv: load_backend!(shim, "glUniformMatrix4fv", unsafe extern "system" fn(i32, i32, u8, *const f32)), get_error: load_backend!(shim, "glGetError", unsafe extern "system" fn() -> u32), draw_arrays: load_backend!(shim, "glDrawArrays", unsafe extern "system" fn(u32, i32, i32)),
     };
-    let viewport = load!("glViewport", unsafe extern "system" fn(i32,i32,i32,i32));
-    let clear_color = load!("glClearColor", unsafe extern "system" fn(f32,f32,f32,f32));
-    let clear = load!("glClear", unsafe extern "system" fn(u32));
-    let read = load!("glReadPixels", unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void));
-    let get_string = load!("glGetString", unsafe extern "system" fn(u32) -> *const u8);
-    let get_integer = load!("glGetIntegerv", unsafe extern "system" fn(u32,*mut i32));
-    let is_buffer = load!("glIsBuffer", unsafe extern "system" fn(u32) -> u8);
-    let is_program = load!("glIsProgram", unsafe extern "system" fn(u32) -> u8);
-    let is_texture = load!("glIsTexture", unsafe extern "system" fn(u32) -> u8);
+    let viewport = load_backend!(shim, "glViewport", unsafe extern "system" fn(i32,i32,i32,i32));
+    let clear_color = load_backend!(shim, "glClearColor", unsafe extern "system" fn(f32,f32,f32,f32));
+    let clear = load_backend!(shim, "glClear", unsafe extern "system" fn(u32));
+    let read = load_backend!(shim, "glReadPixels", unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void));
+    let get_string = load_backend!(shim, "glGetString", unsafe extern "system" fn(u32) -> *const u8);
+    let get_integer = load_backend!(shim, "glGetIntegerv", unsafe extern "system" fn(u32,*mut i32));
+    let is_buffer = load_backend!(shim, "glIsBuffer", unsafe extern "system" fn(u32) -> u8);
+    let is_program = load_backend!(shim, "glIsProgram", unsafe extern "system" fn(u32) -> u8);
+    let is_texture = load_backend!(shim, "glIsTexture", unsafe extern "system" fn(u32) -> u8);
     // SAFETY: EGL is initialized; the pointer is cast only when non-null.
     let get_string_i = unsafe {
-        let p = eglGetProcAddress(b"glGetStringi\0".as_ptr().cast());
+        let p = match shim {
+            Some(handle) => dlsym(handle as *mut c_void, b"glGetStringi\0".as_ptr().cast()) as *const c_void,
+            None => eglGetProcAddress(b"glGetStringi\0".as_ptr().cast()),
+        };
         if p.is_null() { None } else { Some(std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32,u32) -> *const u8>(p)) }
     };
     let vao_functions = if version == 3 {
         Some((
-            load!("glGenVertexArrays", unsafe extern "system" fn(i32,*mut u32)),
-            load!("glBindVertexArray", unsafe extern "system" fn(u32)),
-            load!("glDeleteVertexArrays", unsafe extern "system" fn(i32,*const u32)),
+            load_backend!(shim, "glGenVertexArrays", unsafe extern "system" fn(i32,*mut u32)),
+            load_backend!(shim, "glBindVertexArray", unsafe extern "system" fn(u32)),
+            load_backend!(shim, "glDeleteVertexArrays", unsafe extern "system" fn(i32,*const u32)),
         ))
     } else { None };
     // SAFETY: context is current, function signatures match GLES, output arrays
