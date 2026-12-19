@@ -24,6 +24,9 @@ extern "system" {
     fn glBufferData(_: u32, _: isize, _: *const c_void, _: u32);
     fn glUseProgram(_: u32);
     fn glEnableVertexAttribArray(_: u32);
+    fn glDisableVertexAttribArray(_: u32);
+    fn glGetVertexAttribiv(_: u32, _: u32, _: *mut i32);
+    fn glGetVertexAttribPointerv(_: u32, _: u32, _: *mut *mut c_void);
     fn glVertexAttribPointer(_: u32, _: i32, _: u32, _: u8, _: i32, _: *const c_void);
     fn glGetUniformLocation(_: u32, _: *const c_char) -> i32;
     fn glUniformMatrix4fv(_: i32, _: i32, _: u8, _: *const f32);
@@ -36,6 +39,7 @@ extern "system" {
     fn glUniform1i(_: i32, _: i32);
     fn glGetIntegerv(_: u32, _: *mut i32);
     fn glGetError() -> u32;
+    fn glGetString(name: u32) -> *const u8;
     fn glDrawArrays(_: u32, _: i32, _: i32);
     pub fn glViewport(x: i32, y: i32, width: i32, height: i32);
     pub fn glClearColor(r: f32, g: f32, b: f32, a: f32);
@@ -65,6 +69,9 @@ pub fn table() -> Gl {
         buffer_data: glBufferData,
         use_program: glUseProgram,
         enable_vertex_attrib_array: glEnableVertexAttribArray,
+        disable_vertex_attrib_array: glDisableVertexAttribArray,
+        get_vertex_attrib_iv: glGetVertexAttribiv,
+        get_vertex_attrib_pointer_v: glGetVertexAttribPointerv,
         vertex_attrib_pointer: glVertexAttribPointer,
         get_uniform_location: glGetUniformLocation,
         uniform_matrix_4fv: glUniformMatrix4fv,

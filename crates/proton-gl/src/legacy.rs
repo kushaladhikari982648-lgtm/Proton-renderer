@@ -1,16 +1,23 @@
 //! GLES backend for experimental legacy batches, for an explicitly managed host.
 //!
 //! This only handles unlit vertex colors and one optional 2D texture, using
-//! clip-space positions already computed by `proton-compat`. It does not
-//! implement fixed-function OpenGL, restore vertex attribute state, integrate with EGL
-//! lifecycle, or make Minecraft compatible. The caller owns context state and
-//! is responsible for all draw state, including viewport, depth, blending,
-//! culling, texture settings, vertex-array objects and GL error handling.
+//! clip-space positions already computed by `proton-compat`. It restores the
+//! program, buffer/texture bindings, and attribute 0–2 descriptors, but does not
+//! implement fixed-function OpenGL, integrate with EGL lifecycle, or make
+//! Minecraft compatible. The caller owns context state and remains responsible
+//! for viewport, depth, blending, culling, VAO binding and other GL state.
 use crate::{compile, info_log, Gl, ARRAY_BUFFER, FLOAT, FRAGMENT_SHADER, LINK_STATUS, VERTEX_SHADER};
 use proton_renderer::immediate::{Batch, DrawMode, Vertex};
 use std::{ffi::c_void, mem};
 
 const STREAM_DRAW: u32 = 0x88e0;
+const VERTEX_ATTRIB_ARRAY_ENABLED: u32 = 0x8622;
+const VERTEX_ATTRIB_ARRAY_SIZE: u32 = 0x8623;
+const VERTEX_ATTRIB_ARRAY_STRIDE: u32 = 0x8624;
+const VERTEX_ATTRIB_ARRAY_TYPE: u32 = 0x8625;
+const VERTEX_ATTRIB_ARRAY_NORMALIZED: u32 = 0x886a;
+const VERTEX_ATTRIB_ARRAY_POINTER: u32 = 0x8645;
+const VERTEX_ATTRIB_ARRAY_BUFFER_BINDING: u32 = 0x889f;
 const VERTEX: &[u8] = b"attribute vec4 position; attribute vec4 color; attribute vec4 texcoord; varying vec4 v_color; varying vec4 v_texcoord; void main() { gl_Position = position; v_color = color; v_texcoord = texcoord; }\0";
 const FRAGMENT: &[u8] = b"precision mediump float; uniform sampler2D image; uniform int use_texture; varying vec4 v_color; varying vec4 v_texcoord; void main() { if (use_texture != 0) { gl_FragColor = v_color * texture2DProj(image, v_texcoord); } else { gl_FragColor = v_color; } }\0";
 
@@ -24,6 +31,50 @@ fn draw_parameters(mode: DrawMode, count: usize) -> Result<(u32, i32, isize), St
     let bytes = count.checked_mul(mem::size_of::<Vertex>()).and_then(|n| isize::try_from(n).ok()).ok_or("legacy vertex buffer is too large")?;
     let mode = match mode { DrawMode::Points => 0, DrawMode::Lines => 1, DrawMode::Triangles => 4 };
     Ok((mode, count_i32, bytes))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VertexAttribState {
+    enabled: i32,
+    size: i32,
+    kind: i32,
+    normalized: i32,
+    stride: i32,
+    buffer: i32,
+    pointer: *mut c_void,
+}
+impl VertexAttribState {
+    const EMPTY: Self = Self {
+        enabled: 0, size: 0, kind: 0, normalized: 0, stride: 0, buffer: 0,
+        pointer: std::ptr::null_mut(),
+    };
+}
+
+unsafe fn capture_vertex_attrib(gl: &Gl, index: u32) -> VertexAttribState {
+    let mut state = VertexAttribState::EMPTY;
+    // SAFETY: caller guarantees a current GLES2+ context and an attribute index
+    // in the guaranteed minimum range 0..3.
+    unsafe {
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_ENABLED, &mut state.enabled);
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_SIZE, &mut state.size);
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_TYPE, &mut state.kind);
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_NORMALIZED, &mut state.normalized);
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_STRIDE, &mut state.stride);
+        (gl.get_vertex_attrib_iv)(index, VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &mut state.buffer);
+        (gl.get_vertex_attrib_pointer_v)(index, VERTEX_ATTRIB_ARRAY_POINTER, &mut state.pointer);
+    }
+    state
+}
+
+unsafe fn restore_vertex_attrib(gl: &Gl, index: u32, state: VertexAttribState) {
+    // SAFETY: state was read from this current context and its buffer name and
+    // pointer describe the original attribute array binding.
+    unsafe {
+        (gl.bind_buffer)(ARRAY_BUFFER, state.buffer as u32);
+        (gl.vertex_attrib_pointer)(index, state.size, state.kind as u32, state.normalized as u8, state.stride, state.pointer as *const c_void);
+        if state.enabled != 0 { (gl.enable_vertex_attrib_array)(index); }
+        else { (gl.disable_vertex_attrib_array)(index); }
+    }
 }
 
 impl LegacyRenderer {
@@ -68,15 +119,16 @@ impl LegacyRenderer {
 
     /// Stream and draw vertices. `texture` is the host-owned GLES texture name;
     /// `None` uses vertex color alone. Output follows the caller's existing
-    /// viewport, framebuffer and raster state. It restores program, array-buffer
-    /// and texture bindings but **does not restore vertex attributes 0–2**.
+    /// viewport, framebuffer and raster state. It restores program, array-buffer,
+    /// texture, and vertex attribute 0–2 state. On GLES 3, it still requires a
+    /// host-dedicated VAO; it does not bind or restore the VAO itself.
     ///
     /// # Safety
     /// The creating GLES context and matching table must be current and the
-    /// program/buffer must not be externally mutated. The host must use a
-    /// dedicated VAO or save and restore all affected attributes/state before
-    /// returning control to another renderer. On GLES 2, it must also manage
-    /// attribute-array state. Any supplied texture name must be valid, complete,
+    /// program/buffer must not be externally mutated. The host must bind a
+    /// dedicated VAO on GLES 3 before drawing. Other GL state (including the
+    /// active VAO, viewport, framebuffer, and raster state) remains host-owned.
+    /// Any supplied texture name must be valid, complete,
     /// and owned by that context. The host must clear existing GL errors first.
     pub unsafe fn draw_vertices(&mut self, gl: &Gl, mode: DrawMode, vertices: &[Vertex], texture: Option<u32>) -> Result<(), String> {
         let (mode, count, bytes) = draw_parameters(mode, vertices.len())?;
@@ -96,6 +148,11 @@ impl LegacyRenderer {
                 (gl.active_texture)(0x84c0);
                 (gl.get_integer_v)(0x8069, &mut old_texture); // TEXTURE_BINDING_2D
             }
+            let old_attributes = [
+                capture_vertex_attrib(gl, 0),
+                capture_vertex_attrib(gl, 1),
+                capture_vertex_attrib(gl, 2),
+            ];
             let error = (gl.get_error)();
             if error != 0 {
                 if texture.is_some() { (gl.active_texture)(old_active as u32); }
@@ -114,6 +171,9 @@ impl LegacyRenderer {
             if let Some(texture) = texture { (gl.active_texture)(0x84c0); (gl.bind_texture)(0x0de1, texture); }
             (gl.draw_arrays)(mode, 0, count);
             let draw_error = (gl.get_error)();
+            for (index, state) in old_attributes.into_iter().enumerate() {
+                restore_vertex_attrib(gl, index as u32, state);
+            }
             (gl.use_program)(old_program as u32);
             (gl.bind_buffer)(ARRAY_BUFFER, old_buffer as u32);
             if texture.is_some() {

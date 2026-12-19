@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+expected_discoverable=false
+case "${1:-false}" in
+  true|--discoverable) expected_discoverable=true ;;
+  false|"") expected_discoverable=false ;;
+  *) echo "Usage: $0 [true|false|--discoverable]" >&2; exit 2 ;;
+esac
+
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the Android NDK}"
 apk="zalith-plugin/app/build/outputs/apk/debug/app-debug.apk"
@@ -11,22 +19,26 @@ readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readel
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$tmp/manifest.txt"
-python3 - "$tmp/manifest.txt" <<'PY'
+python3 - "$tmp/manifest.txt" "$expected_discoverable" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text()
+expected_discoverable = sys.argv[2] == 'true'
+expected_value = '(type 0x12)0xffffffff' if expected_discoverable else '(type 0x12)0x0'
 lines = text.splitlines()
 for i, line in enumerate(lines):
     if '"zalithRendererPlugin"' in line:
         value = next((x for x in lines[i+1:i+5] if 'android:value' in x), None)
-        if value and '(type 0x12)0x0' in value:
+        if value and expected_value in value:
             break
-        raise SystemExit('Prototype plugin unexpectedly discoverable or metadata malformed')
+        state = 'discoverable' if expected_discoverable else 'nondiscoverable'
+        raise SystemExit(f'Prototype is not {state} or metadata is malformed')
 else:
     raise SystemExit('Missing Zalith plugin metadata')
 for required in ('libproton_renderer.so', 'libEGL.so', 'pojavEnv', 'Proton prototype (not for Minecraft)'):
     if required not in text:
         raise SystemExit(f'Missing expected descriptor value: {required}')
-print('Zalith descriptor present and discovery disabled')
+state = 'enabled for launcher discovery testing' if expected_discoverable else 'disabled'
+print(f'Zalith descriptor verified; discovery {state}')
 PY
 for abi in arm64-v8a armeabi-v7a; do
   unzip -p "$apk" "lib/$abi/libproton_renderer.so" > "$tmp/$abi.so"

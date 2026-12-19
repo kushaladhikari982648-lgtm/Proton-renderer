@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source_apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
+name=Proton-Zalith-Prototype-debug.apk
+
+[[ -f "$source_apk" ]] || { echo "Missing APK: $source_apk" >&2; exit 1; }
+./scripts/check-zalith-prototype.sh true
+mkdir -p artifacts
+cp "$source_apk" "artifacts/$name"
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "artifacts/$name"
+unzip -l "artifacts/$name" | grep 'lib/.*libproton_renderer.so'
+sha256sum "artifacts/$name" | tee "artifacts/$name.sha256"
+printf '\nPackaged workflow artifact: %s\n' "artifacts/$name"
+printf 'No GitHub release is created by this script.\n'

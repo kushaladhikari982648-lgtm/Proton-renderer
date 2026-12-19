@@ -40,21 +40,35 @@ Sources inspected:
 - https://github.com/ZalithLauncher/ZalithLauncher2/blob/51ad6fb6981445d9af6f782fcb96cae70f48bc89/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/game/plugin/renderer/RendererPluginManager.kt
 - https://github.com/ZalithLauncher/ZalithLauncher2/blob/51ad6fb6981445d9af6f782fcb96cae70f48bc89/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/game/plugin/renderer/RendererPlugin.kt
 
-## Build only
+## Build and discovery-only testing
 
 With JDK 17, Gradle 8.9, Android SDK 35/build tools, Android NDK, cargo-ndk and
-Rust Android targets installed (see `android/README.md`), run:
+Rust Android targets installed (see `android/README.md`), the normal build stays
+nondiscoverable:
 
 ```sh
 ./scripts/build-zalith-prototype.sh
 ```
 
-The debug APK under `zalith-plugin/app/build/outputs/apk/debug/` is intentionally
-not discoverable and has not been tested in Zalith. For isolated **discovery-only
-engineering tests**, Gradle accepts `-PprotonDiscoverable=true`; this must never
-be mistaken for a functional renderer or used to start Minecraft. Keep debug
-builds private; do not publish them. The previously built standalone smoke app
-under `android/` is a separate diagnostic, not this plugin.
+For a **private launcher-discovery check only**, explicitly opt in:
+
+```sh
+./scripts/build-zalith-prototype.sh --discoverable
+```
+
+This enables the Zalith legacy renderer-plugin descriptor so the package can
+appear in the launcher. It does **not** make the renderer functional: Minecraft
+startup/rendering is unsupported and may crash. Do not use it for a world you
+care about. Both commands produce the debug APK at
+`zalith-plugin/app/build/outputs/apk/debug/app-debug.apk`; the build script checks
+the descriptor mode, signature, ABIs and exported symbols. Keep debug builds
+private; do not publish them. The standalone smoke app under `android/` is a
+separate diagnostic, not this plugin.
+
+The experimental nightly workflow builds the discoverable APK and SHA-256 as a
+14-day GitHub Actions artifact on this branch or on manual dispatch. It creates
+**no GitHub release**. The artifact is intended for launcher-discovery checks,
+not Minecraft gameplay.
 
 Required before any game-testing APK: documented Zalith GL/EGL loading behavior,
 compatible context/provider handling, enough desktop GL and LWJGL entry points,
@@ -157,12 +171,13 @@ unbind. The host is responsible for choosing textures, managing real EGL
 lifecycle/context loss and preserving all GL state touched by the callback.
 `proton-gl`'s opt-in `legacy-host` feature provides an explicit host and a GLES
 backend for unlit vertex colors and one optional texture. The backend changes
-program, buffer, vertex attributes, and possibly texture state; it does **not**
-restore vertex attributes. The backend restores the program, array-buffer and
-texture bindings it changes, but the embedding application must supply a dedicated VAO on GLES 3,
-preserve/restore state, and call create/bind/unbind/destroy around the matching
-EGL context. The host and the desktop entry points must share the **same linked
-instance** of `proton-compat`; loading another copy creates separate registries.
+program, buffer, vertex attributes, and possibly texture state. It restores the
+program, array-buffer and texture bindings it changes, and vertex attribute 0–2
+descriptors and enable states. It does not restore the VAO binding; the embedding
+application must supply a dedicated VAO on GLES 3, preserve/restore other state,
+and call create/bind/unbind/destroy around the matching EGL context. The host and
+the desktop entry points must share the **same linked instance** of
+`proton-compat`; loading another copy creates separate registries.
 The experimental ABI includes scalar and pointer-vector variants of selected
 vertex, color and texture-coordinate calls; these do not complete GL 1.1.
 Zalith and the released APK do not currently perform this integration.

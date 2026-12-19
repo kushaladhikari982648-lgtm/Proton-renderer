@@ -42,10 +42,13 @@ adb shell am start -n org.protonrenderer.smoke/android.app.NativeActivity
 adb logcat -s ProtonSmoke:I '*:S'
 ```
 
-Expected: four colored block faces on a dark background, and a `rendered test
-scene` log message. Rotate the phone or background and reopen the app to exercise
-window recreation. If the screen is blank, capture the `ProtonSmoke` log along
-with device model, Android version, GPU and driver. Exit/uninstall via the normal
-Android controls. There is currently no in-app status UI, FPS meter, touch
-controls, Minecraft loading, launcher hook or automated device test. A single
-successful draw does not establish device compatibility or performance.
+Expected: four colored block faces on a dark background, a `rendered test
+scene` log message, and `EGL vendor`, `EGL version`, `GL vendor`, `GL renderer`,
+`GL version`, and `GLSL version` entries in the `ProtonSmoke` log. These values
+identify the provider used by this diagnostic context only; they do not establish
+which provider Zalith uses. Rotate the phone or background and reopen the app to
+exercise window recreation. If the screen is blank, capture the full `ProtonSmoke`
+log along with device model, Android version, GPU and driver. Exit/uninstall via
+the normal Android controls. There is currently no in-app status UI, FPS meter,
+touch controls, Minecraft loading, launcher hook or automated device test. A
+single successful draw does not establish device compatibility or performance.

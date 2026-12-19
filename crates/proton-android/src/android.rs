@@ -5,7 +5,7 @@ mod gles;
 
 use proton_core::{mesh::Chunk, world::{ChunkPos, ChunkWorld}};
 use proton_gl::{textured::{AtlasLayout, AtlasTexture}, world::WorldRenderer, Gl};
-use std::{ffi::{c_char, c_void, CString}, panic::{catch_unwind, AssertUnwindSafe}, ptr};
+use std::{ffi::{c_char, c_void, CStr, CString}, panic::{catch_unwind, AssertUnwindSafe}, ptr};
 
 type Handle = *mut c_void;
 
@@ -64,6 +64,7 @@ extern "C" {
     fn eglDestroySurface(display: Handle, surface: Handle) -> u32;
     fn eglTerminate(display: Handle) -> u32;
     fn eglGetError() -> i32;
+    fn eglQueryString(display: Handle, name: i32) -> *const c_char;
 }
 const EGL_NONE: i32 = 0x3038;
 fn log(message: &str) {
@@ -77,6 +78,34 @@ fn checked(ok: bool, operation: &str) -> Result<(), String> {
         Err(format!("{operation} failed (EGL 0x{:x})", unsafe { eglGetError() }))
     }
 }
+
+/// Log the actual EGL and GLES identity exposed by this diagnostic context.
+/// This helps collect device evidence; it does not describe another launcher's
+/// EGL provider or establish desktop OpenGL compatibility.
+fn log_graphics_identity(display: Handle) {
+    // SAFETY: EGL is initialized and the GLES context is current before this is
+    // called. The queried strings are provider-owned NUL-terminated values.
+    unsafe {
+        for (name, label) in [(0x3053, "EGL vendor"), (0x3054, "EGL version")] {
+            let value = eglQueryString(display, name);
+            let value = if value.is_null() { "<unavailable>".into() }
+                else { CStr::from_ptr(value).to_string_lossy().into_owned() };
+            log(&format!("{label}: {value}"));
+        }
+        for (name, label) in [
+            (0x1f00, "GL vendor"),
+            (0x1f01, "GL renderer"),
+            (0x1f02, "GL version"),
+            (0x8b8c, "GLSL version"),
+        ] {
+            let value = gles::glGetString(name);
+            let value = if value.is_null() { "<unavailable>".into() }
+                else { CStr::from_ptr(value.cast()).to_string_lossy().into_owned() };
+            log(&format!("{label}: {value}"));
+        }
+    }
+}
+
 /// Owns EGL handles on the NativeActivity main thread.
 struct Egl { display: Handle, surface: Handle, context: Handle }
 impl Egl {
@@ -137,6 +166,7 @@ impl Render {
     unsafe fn new(window: Handle) -> Result<Self, String> {
         // SAFETY: Android supplies a live window valid until its destroyed callback.
         let egl = unsafe { Egl::new(window)? };
+        log_graphics_identity(egl.display);
         let gl = gles::table();
         let layout = AtlasLayout::new(4, 1, 1, 1)?;
         let pixels = [242,144,71,255, 70,186,119,255, 92,167,226,255, 224,199,90,255];

@@ -40,8 +40,8 @@ launches or runs**:
   host/GLES drawing bridge. This is not wired into Zalith's EGL lifecycle and is
   not a complete GL 1.1 implementation.
 - Experimental legacy drawing restores the program, array-buffer and texture
-  bindings it changes. It does **not** restore vertex attribute state; the host
-  remains responsible for that state and context ownership.
+  bindings it changes, plus vertex attribute 0–2 descriptors and enable states.
+  GLES 3 hosts must provide a dedicated VAO; other GL state remains host-owned.
 - A narrowly scoped, opt-in GLSL 1.50 source adaptation experiment; it is not a
   general desktop shader translator and is not enabled in the plugin.
 - Prototype render graph, chunk meshing and storage, bounded worker, frustum
@@ -60,15 +60,21 @@ job or automatic release is implied:
 1. **GL11 launch crash and desktop OpenGL:** reproduce with the affected
    launcher/runtime, capture EGL and GL version/provider details, implement and
    test the missing desktop GL 1.1 entry points and their actual behavior, and
-   ensure LWJGL capability detection accurately reflects the implementation. Do
-   not spoof a desktop version or use empty stubs to mask missing functionality.
+   ensure LWJGL capability detection accurately reflects the implementation. The
+   separate NativeActivity diagnostic now logs its EGL vendor/version and GLES
+   vendor/renderer/version/GLSL version to help collect device evidence; this is
+   not a Zalith reproduction. Do not spoof a desktop version or use empty stubs
+   to mask missing functionality.
 2. **Launcher and EGL integration:** connect context creation, make-current,
    thread switching, surface changes, context loss and destruction to the
    renderer's state; make GL procedure resolution use the same provider as EGL.
    Confirm behavior for the actual Zalith and LWJGL versions in use.
-3. **GL state and resource safety:** preserve all state touched by compatibility
-   draws, including vertex attributes and VAOs, and validate resource lifetime,
-   cleanup, error handling and multithreaded context ownership.
+3. **GL state and resource safety:** the experimental legacy draw path now saves
+   and restores attributes 0–2 as well as its program, buffer and texture bindings;
+   its EGL smoke test checks enabled state, format, buffer and pointer restoration.
+   A dedicated VAO is still required on GLES 3, other scene renderers still modify
+   state, and resource lifetime, cleanup, error handling and multithreaded context
+   ownership need further validation.
 4. **Desktop graphics and shaders:** implement the fixed-function features,
    client arrays, display lists, textures and modern desktop GL/GLSL behavior
    actually required by each target version. GLES 2 devices need a supported
@@ -116,6 +122,11 @@ it does not package an APK. A separate NativeActivity smoke
 app and debug APK build script are described in [android/README.md](android/README.md).
 Android CI has built and checked debug artifacts; neither the plugin nor the
 standalone diagnostic has been validated as a Minecraft renderer on a device.
+To build a Zalith plugin APK for launcher-discovery testing, use
+`./scripts/build-zalith-prototype.sh --discoverable`; it remains an incomplete
+prototype and Minecraft startup may crash. The experimental nightly workflow
+uploads the APK and checksum as a short-lived Actions artifact and does not
+create a GitHub release.
 
 The default tests need no GPU. For the opt-in Linux EGL integration smoke test,
 install EGL development libraries and an EGL/GLES implementation (for example
@@ -142,10 +153,12 @@ implementation separately. `cargo clippy --workspace --all-targets --all-feature
 The host owns the context and constructs the `proton_gl::Gl` table. It must
 clear pending GL errors before creating renderers, set framebuffer, viewport and
 other state, and explicitly destroy resources with the owning context current.
-GLES 3 hosts must bind a VAO. Most scene renderers modify GL bindings and
-attributes without restoring them; the experimental legacy backend restores some
-bindings but not vertex attributes. See API safety contracts; after real context loss, abandon the old
-handles instead of issuing GL calls through them.
+GLES 3 hosts must bind a VAO. The world and chunk renderers modify GL bindings
+and attributes without restoring them. The experimental legacy backend restores
+program, array-buffer, texture, and attribute 0–2 state, but requires a dedicated
+VAO on GLES 3 and does not preserve every GL state. See API safety contracts;
+after real context loss, abandon the old handles instead of issuing GL calls
+through them.
 
 ## Current limitations
 

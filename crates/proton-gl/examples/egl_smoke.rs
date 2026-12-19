@@ -278,10 +278,17 @@ fn test_legacy_recording(gl: &Gl, shim: Option<usize>, clear: unsafe extern "sys
         read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
         if pixel[0] < 250 || pixel[1] < 250 || pixel[2] < 250 { return Err(format!("untextured legacy pixel: {pixel:?}")); }
         clear(0x4000);
-        // A different buffer and active texture unit must survive a legacy draw.
+        // Existing bindings and vertex attribute descriptions must survive a
+        // legacy draw, including enabled and disabled arrays.
         let mut sentinel_buffer = 0;
         (gl.gen_buffers)(1, &mut sentinel_buffer);
         (gl.bind_buffer)(0x8892, sentinel_buffer);
+        let expected_attributes = [(2, 0, 4, 0, true), (3, 1, 8, 4, false), (4, 0, 12, 8, true)];
+        for (index, (size, normalized, stride, offset, enabled)) in expected_attributes.iter().copied().enumerate() {
+            (gl.vertex_attrib_pointer)(index as u32, size, 0x1406, normalized, stride, offset as *const c_void);
+            if enabled { (gl.enable_vertex_attrib_array)(index as u32); }
+            else { (gl.disable_vertex_attrib_array)(index as u32); }
+        }
         let mut sentinel_texture = 0;
         (gl.gen_textures)(1, &mut sentinel_texture);
         (gl.active_texture)(0x84c0);
@@ -301,8 +308,26 @@ fn test_legacy_recording(gl: &Gl, shim: Option<usize>, clear: unsafe extern "sys
         let mut after_texture = 0;
         (gl.get_integer_v)(0x8069, &mut after_texture);
         if after_texture as u32 != sentinel_texture { return Err(format!("legacy draw did not restore texture binding: {after_texture}")); }
-        (gl.delete_textures)(1, &sentinel_texture);
-        (gl.delete_buffers)(1, &sentinel_buffer);
+        for (index, (size, normalized, stride, offset, enabled)) in expected_attributes.iter().copied().enumerate() {
+            let index = index as u32;
+            let mut actual_enabled = 0; let mut actual_size = 0; let mut actual_type = 0;
+            let mut actual_normalized = 0; let mut actual_stride = 0; let mut actual_buffer = 0;
+            let mut actual_pointer = std::ptr::null_mut();
+            (gl.get_vertex_attrib_iv)(index, 0x8622, &mut actual_enabled);
+            (gl.get_vertex_attrib_iv)(index, 0x8623, &mut actual_size);
+            (gl.get_vertex_attrib_iv)(index, 0x8625, &mut actual_type);
+            (gl.get_vertex_attrib_iv)(index, 0x886a, &mut actual_normalized);
+            (gl.get_vertex_attrib_iv)(index, 0x8624, &mut actual_stride);
+            (gl.get_vertex_attrib_iv)(index, 0x889f, &mut actual_buffer);
+            (gl.get_vertex_attrib_pointer_v)(index, 0x8645, &mut actual_pointer);
+            let expected_enabled = if enabled { 1 } else { 0 };
+            if actual_enabled != expected_enabled || actual_size != size || actual_type != 0x1406
+                || actual_normalized != i32::from(normalized) || actual_stride != stride
+                || actual_buffer as u32 != sentinel_buffer || actual_pointer as usize != offset as usize
+            {
+                return Err(format!("legacy draw did not restore vertex attribute {index}: enabled={actual_enabled}, size={actual_size}, type={actual_type:x}, normalized={actual_normalized}, stride={actual_stride}, buffer={actual_buffer}, pointer={actual_pointer:p}"));
+            }
+        }
         read(32,32,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
         if pixel[0] > 5 || pixel[1] < 250 || pixel[2] > 5 { return Err(format!("textured legacy pixel: {pixel:?}")); }
         if std::env::var_os("PROTON_TEST_LEGACY_FFI").is_some() {
@@ -347,6 +372,8 @@ fn test_legacy_recording(gl: &Gl, shim: Option<usize>, clear: unsafe extern "sys
             host.destroy()?;
             println!("explicit legacy host rendered after bind, unbind and rebind");
         }
+        (gl.delete_textures)(1, &sentinel_texture);
+        (gl.delete_buffers)(1, &sentinel_buffer);
         renderer.destroy(gl);
         (gl.bind_buffer)(0x8892,0);
         (gl.bind_texture)(0x0de1, 0);
@@ -367,7 +394,9 @@ fn run(version: i32) -> Result<(), String> {
         attach_shader: load_backend!(shim, "glAttachShader", unsafe extern "system" fn(u32, u32)), bind_attrib_location: load_backend!(shim, "glBindAttribLocation", unsafe extern "system" fn(u32, u32, *const c_char)), link_program: load_backend!(shim, "glLinkProgram", unsafe extern "system" fn(u32)),
         get_program_iv: load_backend!(shim, "glGetProgramiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_program_info_log: load_backend!(shim, "glGetProgramInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), detach_shader: load_backend!(shim, "glDetachShader", unsafe extern "system" fn(u32, u32)),
         gen_buffers: load_backend!(shim, "glGenBuffers", unsafe extern "system" fn(i32, *mut u32)), delete_buffers: load_backend!(shim, "glDeleteBuffers", unsafe extern "system" fn(i32, *const u32)), bind_buffer: load_backend!(shim, "glBindBuffer", unsafe extern "system" fn(u32, u32)), buffer_data: load_backend!(shim, "glBufferData", unsafe extern "system" fn(u32, isize, *const c_void, u32)),
-        use_program: load_backend!(shim, "glUseProgram", unsafe extern "system" fn(u32)), enable_vertex_attrib_array: load_backend!(shim, "glEnableVertexAttribArray", unsafe extern "system" fn(u32)), vertex_attrib_pointer: load_backend!(shim, "glVertexAttribPointer", unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)),
+        use_program: load_backend!(shim, "glUseProgram", unsafe extern "system" fn(u32)), enable_vertex_attrib_array: load_backend!(shim, "glEnableVertexAttribArray", unsafe extern "system" fn(u32)), disable_vertex_attrib_array: load_backend!(shim, "glDisableVertexAttribArray", unsafe extern "system" fn(u32)),
+        get_vertex_attrib_iv: load_backend!(shim, "glGetVertexAttribiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_vertex_attrib_pointer_v: load_backend!(shim, "glGetVertexAttribPointerv", unsafe extern "system" fn(u32, u32, *mut *mut c_void)),
+        vertex_attrib_pointer: load_backend!(shim, "glVertexAttribPointer", unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)),
         active_texture: load_backend!(shim, "glActiveTexture", unsafe extern "system" fn(u32)),
         bind_texture: load_backend!(shim, "glBindTexture", unsafe extern "system" fn(u32, u32)),
         gen_textures: load_backend!(shim, "glGenTextures", unsafe extern "system" fn(i32, *mut u32)),
