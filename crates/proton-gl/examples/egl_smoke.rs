@@ -1,0 +1,233 @@
+//! Opt-in headless EGL integration smoke test (Linux, EGL/GLES development libraries required).
+#[cfg(not(target_os = "linux"))]
+compile_error!("egl_smoke currently supports Linux only");
+
+use proton_core::{mesh::Chunk, worker::MeshWorker, world::{ChunkPos, ChunkWorld}};
+use proton_gl::{capabilities::{Capabilities, GlQuery}, chunk::ChunkRenderer, textured::{AtlasLayout, AtlasTexture, TexturedChunk}, world::{UploadResult, WorldRenderer}, Gl, Triangle};
+use std::ffi::{c_char, c_void, CStr};
+use std::ptr;
+
+type Handle = *mut c_void;
+#[link(name = "EGL")]
+extern "C" {
+    fn eglGetDisplay(display: Handle) -> Handle;
+    fn eglInitialize(display: Handle, major: *mut i32, minor: *mut i32) -> u32;
+    fn eglBindAPI(api: u32) -> u32;
+    fn eglChooseConfig(display: Handle, attrs: *const i32, config: *mut Handle, size: i32, count: *mut i32) -> u32;
+    fn eglCreatePbufferSurface(display: Handle, config: Handle, attrs: *const i32) -> Handle;
+    fn eglCreateContext(display: Handle, config: Handle, share: Handle, attrs: *const i32) -> Handle;
+    fn eglMakeCurrent(display: Handle, draw: Handle, read: Handle, context: Handle) -> u32;
+    fn eglDestroyContext(display: Handle, context: Handle) -> u32;
+    fn eglDestroySurface(display: Handle, surface: Handle) -> u32;
+    fn eglTerminate(display: Handle) -> u32;
+    fn eglGetError() -> i32;
+    fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+}
+const NONE: i32 = 0x3038;
+struct Context { display: Handle, surface: Handle, context: Handle }
+impl Drop for Context {
+    fn drop(&mut self) {
+        // SAFETY: handles are either valid EGL objects owned here or null; calls
+        // are made on the creation thread, and unbinding precedes destruction.
+        unsafe {
+            if !self.display.is_null() {
+                eglMakeCurrent(self.display, ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                if !self.context.is_null() { eglDestroyContext(self.display, self.context); }
+                if !self.surface.is_null() { eglDestroySurface(self.display, self.surface); }
+                eglTerminate(self.display);
+            }
+        }
+    }
+}
+fn egl_check(ok: bool, action: &str) -> Result<(), String> {
+    if ok { Ok(()) } else {
+        // SAFETY: eglGetError has no arguments or preconditions.
+        Err(format!("{action} failed: EGL error 0x{:x}", unsafe { eglGetError() }))
+    }
+}
+impl Context {
+    fn new(version: i32) -> Result<Self, String> {
+        // SAFETY: EGL pointers are checked before use; attribute arrays are
+        // NUL-independent, terminated by EGL_NONE and live through each call.
+        unsafe {
+            let display = if std::env::var_os("PROTON_EGL_ANGLE").is_some() {
+                let name = b"eglGetPlatformDisplayEXT\0";
+                let p = eglGetProcAddress(name.as_ptr().cast());
+                if p.is_null() { return Err("EGL_EXT_platform_base unavailable".into()); }
+                let get: unsafe extern "C" fn(u32, Handle, *const i32) -> Handle = std::mem::transmute(p);
+                // ANGLE platform, Vulkan backend, SwiftShader device.
+                get(0x3202, ptr::null_mut(), [0x3203, 0x3450, 0x3209, 0x3487, NONE].as_ptr())
+            } else { eglGetDisplay(ptr::null_mut()) };
+            if display.is_null() { return Err("could not get EGL display".into()); }
+            let mut result = Self { display, surface: ptr::null_mut(), context: ptr::null_mut() };
+            egl_check(eglInitialize(display, ptr::null_mut(), ptr::null_mut()) != 0, "eglInitialize")?;
+            egl_check(eglBindAPI(0x30A0) != 0, "eglBindAPI")?;
+            let config_attrs = [0x3033, 1, 0x3040, if version == 3 { 0x40 } else { 4 }, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, NONE];
+            let mut config = ptr::null_mut(); let mut count = 0;
+            egl_check(eglChooseConfig(display, config_attrs.as_ptr(), &mut config, 1, &mut count) != 0 && count == 1, "eglChooseConfig")?;
+            result.surface = eglCreatePbufferSurface(display, config, [0x3057, 64, 0x3056, 64, NONE].as_ptr());
+            egl_check(!result.surface.is_null(), "eglCreatePbufferSurface")?;
+            result.context = eglCreateContext(display, config, ptr::null_mut(), [0x3098, version, NONE].as_ptr());
+            egl_check(!result.context.is_null(), "eglCreateContext")?;
+            egl_check(eglMakeCurrent(display, result.surface, result.surface, result.context) != 0, "eglMakeCurrent")?;
+            Ok(result)
+        }
+    }
+}
+
+// Each call supplies the exact GLES signature corresponding to its symbol.
+macro_rules! load {
+    ($name:literal, $ty:ty) => {{
+        // SAFETY: a current context exists; `eglGetProcAddress` returns the
+        // named entry point, and the explicitly provided type is its GLES ABI.
+        unsafe {
+            let p = eglGetProcAddress(concat!($name, "\0").as_ptr().cast());
+            if p.is_null() { return Err(format!("missing GL entry point {}", $name)); }
+            std::mem::transmute::<*const c_void, $ty>(p)
+        }
+    }};
+}
+fn run(version: i32) -> Result<(), String> {
+    let _context = Context::new(version)?;
+    let gl = Gl {
+        create_program: load!("glCreateProgram", unsafe extern "system" fn() -> u32), delete_program: load!("glDeleteProgram", unsafe extern "system" fn(u32)),
+        create_shader: load!("glCreateShader", unsafe extern "system" fn(u32) -> u32), shader_source: load!("glShaderSource", unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32)), compile_shader: load!("glCompileShader", unsafe extern "system" fn(u32)),
+        get_shader_iv: load!("glGetShaderiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_shader_info_log: load!("glGetShaderInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), delete_shader: load!("glDeleteShader", unsafe extern "system" fn(u32)),
+        attach_shader: load!("glAttachShader", unsafe extern "system" fn(u32, u32)), bind_attrib_location: load!("glBindAttribLocation", unsafe extern "system" fn(u32, u32, *const c_char)), link_program: load!("glLinkProgram", unsafe extern "system" fn(u32)),
+        get_program_iv: load!("glGetProgramiv", unsafe extern "system" fn(u32, u32, *mut i32)), get_program_info_log: load!("glGetProgramInfoLog", unsafe extern "system" fn(u32, i32, *mut i32, *mut c_char)), detach_shader: load!("glDetachShader", unsafe extern "system" fn(u32, u32)),
+        gen_buffers: load!("glGenBuffers", unsafe extern "system" fn(i32, *mut u32)), delete_buffers: load!("glDeleteBuffers", unsafe extern "system" fn(i32, *const u32)), bind_buffer: load!("glBindBuffer", unsafe extern "system" fn(u32, u32)), buffer_data: load!("glBufferData", unsafe extern "system" fn(u32, isize, *const c_void, u32)),
+        use_program: load!("glUseProgram", unsafe extern "system" fn(u32)), enable_vertex_attrib_array: load!("glEnableVertexAttribArray", unsafe extern "system" fn(u32)), vertex_attrib_pointer: load!("glVertexAttribPointer", unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void)),
+        active_texture: load!("glActiveTexture", unsafe extern "system" fn(u32)),
+        bind_texture: load!("glBindTexture", unsafe extern "system" fn(u32, u32)),
+        gen_textures: load!("glGenTextures", unsafe extern "system" fn(i32, *mut u32)),
+        delete_textures: load!("glDeleteTextures", unsafe extern "system" fn(i32, *const u32)),
+        tex_parameter_i: load!("glTexParameteri", unsafe extern "system" fn(u32, u32, i32)),
+        tex_image_2d: load!("glTexImage2D", unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void)),
+        uniform_1i: load!("glUniform1i", unsafe extern "system" fn(i32, i32)),
+        get_uniform_location: load!("glGetUniformLocation", unsafe extern "system" fn(u32, *const c_char) -> i32), uniform_matrix_4fv: load!("glUniformMatrix4fv", unsafe extern "system" fn(i32, i32, u8, *const f32)), get_error: load!("glGetError", unsafe extern "system" fn() -> u32), draw_arrays: load!("glDrawArrays", unsafe extern "system" fn(u32, i32, i32)),
+    };
+    let viewport = load!("glViewport", unsafe extern "system" fn(i32,i32,i32,i32));
+    let clear_color = load!("glClearColor", unsafe extern "system" fn(f32,f32,f32,f32));
+    let clear = load!("glClear", unsafe extern "system" fn(u32));
+    let read = load!("glReadPixels", unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void));
+    let get_string = load!("glGetString", unsafe extern "system" fn(u32) -> *const u8);
+    let get_integer = load!("glGetIntegerv", unsafe extern "system" fn(u32,*mut i32));
+    let is_buffer = load!("glIsBuffer", unsafe extern "system" fn(u32) -> u8);
+    let is_program = load!("glIsProgram", unsafe extern "system" fn(u32) -> u8);
+    let is_texture = load!("glIsTexture", unsafe extern "system" fn(u32) -> u8);
+    // SAFETY: EGL is initialized; the pointer is cast only when non-null.
+    let get_string_i = unsafe {
+        let p = eglGetProcAddress(b"glGetStringi\0".as_ptr().cast());
+        if p.is_null() { None } else { Some(std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32,u32) -> *const u8>(p)) }
+    };
+    let vao_functions = if version == 3 {
+        Some((
+            load!("glGenVertexArrays", unsafe extern "system" fn(i32,*mut u32)),
+            load!("glBindVertexArray", unsafe extern "system" fn(u32)),
+            load!("glDeleteVertexArrays", unsafe extern "system" fn(i32,*const u32)),
+        ))
+    } else { None };
+    // SAFETY: context is current, function signatures match GLES, output arrays
+    // have sufficient size, and the VAO is created before GLES3 rendering.
+    unsafe {
+        let mut vao = 0;
+        if let Some((gen, bind, _)) = vao_functions { gen(1, &mut vao); bind(vao); }
+        let version_string = get_string(0x1F02);
+        if version_string.is_null() { return Err("glGetString(GL_VERSION) failed".into()); }
+        println!("requested GLES {version}: {}", CStr::from_ptr(version_string.cast()).to_string_lossy());
+        let caps = Capabilities::probe(&GlQuery { get_string, get_string_i, get_integer_v: get_integer, get_error: gl.get_error })?;
+        println!("renderer: {}; tier: {:?}; {} extensions", caps.renderer, caps.tier, caps.extensions.len());
+        viewport(0,0,64,64); clear_color(0.,0.,0.,1.); clear(0x4000);
+        let triangle = Triangle::new(&gl)?;
+        triangle.draw(&gl);
+        let mut program = 0; let mut buffer = 0;
+        get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
+        let mut pixel = [0u8;4]; read(32, 32, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        if !(45..=57).contains(&pixel[0]) || !(198..=210).contains(&pixel[1]) || !(224..=236).contains(&pixel[2]) { return Err(format!("unexpected triangle pixel {pixel:?}")); }
+        triangle.destroy(&gl); (gl.use_program)(0);
+        if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 { return Err("triangle objects were not deleted".into()); }
+        if (gl.get_error)() != 0 { return Err("GL error after triangle".into()); }
+        clear(0x4000);
+        let mut chunk = Chunk::new(); chunk.set(0,0,0,1);
+        let mesh = chunk.mesh(|_,_,_| 0);
+        let renderer = ChunkRenderer::new(&gl, &mesh)?;
+        let mvp = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+        renderer.draw(&gl, &mvp);
+        read(48, 48, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 { return Err(format!("chunk pixel was not drawn: {pixel:?}")); }
+        get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
+        renderer.destroy(&gl); (gl.use_program)(0);
+        if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 { return Err("chunk objects were not deleted".into()); }
+        clear(0x4000);
+        // Two 1x1 tiles: red and green. Pick green for every face.
+        let layout = AtlasLayout::new(2, 1, 1, 1)?;
+        let atlas = AtlasTexture::new(&gl, layout, &[255,0,0,255, 0,255,0,255])?;
+        let textured = TexturedChunk::new(&gl, &mesh, layout, |_, _| 1)?;
+        textured.draw(&gl, &atlas, &mvp)?;
+        read(48, 48, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        if pixel[0] > 5 || pixel[1] < 250 || pixel[2] > 5 { return Err(format!("unexpected textured chunk pixel {pixel:?}")); }
+        get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
+        let mut texture = 0; get_integer(0x8069, &mut texture);
+        textured.destroy(&gl); (gl.use_program)(0);
+        if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 { return Err("textured chunk objects were not deleted".into()); }
+        // Exercise actual world synchronization, update failures, culling, and retry.
+        let near = ChunkPos { x: 0, y: 0, z: 0 };
+        let far = ChunkPos { x: 2, y: 0, z: 0 };
+        let mut world = ChunkWorld::new();
+        let mut c = Chunk::new(); c.set(0, 0, 0, 1);
+        world.insert(near, c.clone()); world.insert(far, c);
+        // Another consumer may drain dirty positions without hiding revisions.
+        world.take_dirty();
+        let mut scene = WorldRenderer::new(&gl, &world, layout)?;
+        let first = scene.sync(&gl, &world, 1, |_, _| 0)?;
+        if first.uploaded != 1 || first.pending != 1 { return Err(format!("unexpected initial sync: {first:?}")); }
+        clear(0x4000);
+        let draw = scene.draw(&gl, &world, &atlas, near, &mvp)?;
+        if draw.drawn != 1 || draw.pending != 1 { return Err(format!("unexpected partial draw: {draw:?}")); }
+        read(48, 48, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        if pixel[0] < 250 || pixel[1] > 5 || pixel[2] > 5 { return Err(format!("unexpected world pixel {pixel:?}")); }
+        let done = scene.sync(&gl, &world, 2, |_, _| 0)?;
+        if done.uploaded != 1 || done.pending != 0 { return Err(format!("unexpected second sync: {done:?}")); }
+        let draw = scene.draw(&gl, &world, &atlas, near, &mvp)?;
+        if draw.drawn != 1 || draw.culled != 1 { return Err(format!("unexpected culled draw: {draw:?}")); }
+        world.set_block(near, 0, 0, 0, 2).map_err(str::to_string)?;
+        if scene.sync(&gl, &world, 1, |_, _| 2).is_ok() { return Err("invalid atlas mapping unexpectedly succeeded".into()); }
+        let draw = scene.draw(&gl, &world, &atlas, near, &mvp)?;
+        if draw.drawn != 0 || draw.pending != 1 || draw.culled != 1 { return Err(format!("stale mesh was not skipped: {draw:?}")); }
+        let retried = scene.sync(&gl, &world, 1, |_, _| 1)?;
+        if retried.uploaded != 1 || retried.pending != 0 { return Err(format!("unexpected retry: {retried:?}")); }
+        clear(0x4000);
+        scene.draw(&gl, &world, &atlas, near, &mvp)?;
+        read(48, 48, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        if pixel[1] < 250 || pixel[0] > 5 { return Err(format!("updated world pixel incorrect: {pixel:?}")); }
+        let worker = MeshWorker::new(2).map_err(|e| e.to_string())?;
+        worker.try_submit(world.snapshot(near).unwrap()).map_err(|_| "mesh queue rejected snapshot")?;
+        world.set_block(near, 0, 0, 0, 3).map_err(str::to_string)?;
+        let stale = worker.receive_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        if scene.upload_mesh(&gl, &world, stale, |_, _| 1)? != UploadResult::Stale { return Err("stale worker mesh accepted".into()); }
+        worker.try_submit(world.snapshot(near).unwrap()).map_err(|_| "mesh queue rejected snapshot")?;
+        let fresh = worker.receive_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        if scene.upload_mesh(&gl, &world, fresh, |_, _| 1)? != UploadResult::Uploaded { return Err("fresh worker mesh rejected".into()); }
+        if scene.draw(&gl, &world, &atlas, near, &mvp)?.drawn != 1 { return Err("worker-uploaded chunk was not drawn".into()); }
+        world.remove(far);
+        let removal = scene.sync(&gl, &world, 0, |_, _| 1)?;
+        if removal.removed != 1 { return Err(format!("unexpected removal: {removal:?}")); }
+        if scene.draw(&gl, &ChunkWorld::new(), &atlas, near, &mvp).is_ok() { return Err("foreign world unexpectedly accepted".into()); }
+        get_integer(0x8B8D, &mut program); get_integer(0x8894, &mut buffer);
+        scene.destroy(&gl); atlas.destroy(&gl); (gl.use_program)(0);
+        if is_buffer(buffer as u32) != 0 || is_program(program as u32) != 0 || is_texture(texture as u32) != 0 { return Err("world objects were not deleted".into()); }
+        if let Some((_, _, delete)) = vao_functions { delete(1, &vao); }
+        let error = (gl.get_error)();
+        if error != 0 { return Err(format!("GL error 0x{error:x}")); }
+        println!("triangle, textured chunk and world renderer readback, culling, worker upload, retry and cleanup passed");
+    }
+    Ok(())
+}
+fn main() {
+    for version in [2, 3] {
+        // Recreate the whole context to catch accidental retained GL names.
+        for _ in 0..2 {
+            if let Err(e) = run(version) { eprintln!("GLES {version} smoke test failed: {e}"); std::process::exit(1); }
+        }
+    }
+}
