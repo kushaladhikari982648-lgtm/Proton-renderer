@@ -37,7 +37,7 @@ jobs:
           TRANSFER_URL: ${{ inputs.destination }}
         run: |
           set -euo pipefail
-          case "$TRANSFER_URL" in https://49123-*.e2b.app/upload/*) ;; *) echo 'Unexpected transfer host' >&2; exit 1;; esac
+          case "$TRANSFER_URL" in https://8765-*.e2b.app/upload/*) ;; *) echo 'Unexpected transfer host' >&2; exit 1;; esac
           apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -A1 'zalithRendererPlugin'
