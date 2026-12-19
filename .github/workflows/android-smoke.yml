@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  actions: write
 
 jobs:
   build:
@@ -41,28 +42,10 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           unzip -l "$APK" | grep 'lib/.*libproton_android.so'
-      # The sandbox cannot reach GitHub's artifact blob storage. Store an
-      # unreferenced git blob so the test file can be retrieved via the GitHub
-      # API without committing the binary or publishing a release.
-      - name: Expose temporary APK blob
+      - name: Remove temporary debug APK artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PYCODE'
-          import base64, json
-          with open('android/app/build/outputs/apk/debug/app-debug.apk', 'rb') as f:
-              data = base64.b64encode(f.read()).decode('ascii')
-          with open('/tmp/proton-apk-blob.json', 'w') as f:
-              json.dump({'content': data, 'encoding': 'base64'}, f)
-          PYCODE
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input /tmp/proton-apk-blob.json > /tmp/proton-apk-result.json
-          sha="$(python3 -c 'import json; print(json.load(open("/tmp/proton-apk-result.json"))["sha"])')"
-          echo "::notice title=Temporary APK blob::$sha"
-          rm -f /tmp/proton-apk-blob.json /tmp/proton-apk-result.json
-      - name: Upload debug test APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: proton-android-smoke-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 1
+          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/17304118330"
+          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/17304014730"
+          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/50474524775"
