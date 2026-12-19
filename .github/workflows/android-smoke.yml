@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   build:
@@ -42,10 +41,3 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           unzip -l "$APK" | grep 'lib/.*libproton_android.so'
-      - name: Remove temporary debug APK artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/17304118330"
-          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/17304014730"
-          ./.github/scripts/ci-run.sh gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/50474524775"
