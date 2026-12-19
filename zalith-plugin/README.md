@@ -1,0 +1,172 @@
+# Zalith Launcher 2 renderer plugin prototype
+
+**Not a usable Minecraft renderer. Do not select this prototype to launch a
+world.** The debug package is deliberately **not discoverable by default**:
+`zalithRendererPlugin` is false. It exists to develop the native-library and
+packaging boundary without making a broken renderer appear in the user's list.
+There is no launcher, UI, Minecraft integration, release APK, or performance
+claim here.
+
+`proton-compat` builds `libproton_renderer.so` for both Android ABIs. Its GL ABI
+exports GLES core 2.0 through 3.2 ABI forwarders to the system GLES driver.
+These entry points only work when the current provider implements them; an
+exported symbol is **not** a capability claim.
+It returns the driver's actual version and does not claim desktop OpenGL. It
+has no EGL implementation, general desktop GL translation, GLX/procedure lookup,
+legacy fixed function, general shader translation, or Minecraft support. Two
+desktop depth functions are translated to their GLES float equivalents; this is
+only a small initial part of a compatibility layer. Android
+launcher GL/EGL library loading and same-provider behavior have not been tested.
+When system GLES is not the active provider (e.g. ANGLE), forwarding to it is
+not valid. A host can explicitly provide a resolver **before any call** using
+`proton_renderer_set_resolver`, but Zalith has not been shown to call it.
+
+## Protocol and scope
+
+The initial descriptor follows the legacy Zalith/FCL metadata reader in
+ZalithLauncher2 revision `51ad6fb6981445d9af6f782fcb96cae70f48bc89`:
+`zalithRendererPlugin`, `des`, `renderer` (`id:GL library:EGL library`) and
+`pojavEnv`. The launcher loads the APK's `nativeLibraryDir` and library. The
+newer `fclPlugin_V2` format is not implemented here. Metadata alone does not
+make an incomplete GL wrapper compatible. No Minecraft version range is claimed.
+Different Zalith versions or forks may require different integration.
+
+Sources inspected:
+- https://github.com/ZalithLauncher/ZalithLauncher2/blob/51ad6fb6981445d9af6f782fcb96cae70f48bc89/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/game/plugin/renderer/RendererPluginManager.kt
+- https://github.com/ZalithLauncher/ZalithLauncher2/blob/51ad6fb6981445d9af6f782fcb96cae70f48bc89/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/game/plugin/renderer/RendererPlugin.kt
+
+## Build only
+
+With JDK 17, Gradle 8.9, Android SDK 35/build tools, Android NDK, cargo-ndk and
+Rust Android targets installed (see `android/README.md`), run:
+
+```sh
+./scripts/build-zalith-prototype.sh
+```
+
+The debug APK under `zalith-plugin/app/build/outputs/apk/debug/` is intentionally
+not discoverable and has not been tested in Zalith. For isolated **discovery-only
+engineering tests**, Gradle accepts `-PprotonDiscoverable=true`; this must never
+be mistaken for a functional renderer or used to start Minecraft. Keep debug
+builds private; do not publish them. The previously built standalone smoke app
+under `android/` is a separate diagnostic, not this plugin.
+
+Required before any game-testing APK: documented Zalith GL/EGL loading behavior,
+compatible context/provider handling, enough desktop GL and LWJGL entry points,
+GLSL translation, legacy/modern version handling, a real-device test suite, and
+explicit fallback/error behavior. None are proven by the current unit tests.
+
+## Reproducing the GLES ABI wrappers
+
+The GLES core command signatures in `crates/proton-compat/src/gles_generated.rs`
+are generated from Khronos OpenGL-Registry `xml/gl.xml`, revision
+`6af574a14089ccfee87efe230ebcdd8742859813`:
+
+```sh
+python3 scripts/generate-gles-exports.py /path/to/OpenGL-Registry/xml/gl.xml
+```
+
+Only core GLES commands are included, not desktop OpenGL commands or extension
+entry points. They pass arguments straight through without adapting semantics.
+Missing driver functions set a thread-local `GL_INVALID_OPERATION` and return a
+zero/null fallback. Calling code must still check the real context version and
+extensions. Export tests do not prove the driver provides these functions or
+that desktop applications can run.
+
+## Experimental GLSL 1.50 smoke path
+
+A narrow source adaptation is available **only** when the hosting process sets
+`PROTON_EXPERIMENTAL_GLSL150=1`. It changes an initial `#version 150` directive
+to `#version 300 es`, adds default float/int precision, and preserves original
+line numbers. It accepts concatenated source strings with explicit or NUL-
+terminated lengths up to a total of 1 MiB. Inputs with additional preprocessor
+directives, leading comments, other versions/profiles, NULs or invalid UTF-8
+are forwarded unchanged. It is not a GLSL parser and does not translate desktop-
+only language features, macros, extensions, uniforms, or shader-pack behavior.
+The driver may reject even inputs accepted by this small rewrite. `glGetShaderSource`
+returns the rewritten source for adapted shaders, not the original. The feature
+requires a compatible GLES 3 context and is **not enabled in the plugin**.
+
+To test this path with a locally available EGL/GLES provider, build the release
+library and run the existing `egl_smoke` example as described in the root
+README, setting `PROTON_GLES_SHIM` to the resulting shared library and also
+`PROTON_EXPERIMENTAL_GLSL150=1 PROTON_TEST_GLSL150=1`. The test submits a simple
+vertex and fragment shader split across input strings, compiles and links them,
+draws, and checks a pixel. This is not a Minecraft compatibility test.
+
+## Compatibility and performance development
+
+`glClearDepth` and `glDepthRange` now translate desktop double arguments into
+GLES float calls. The matrix math/stack in `crates/proton-compat/src/matrix.rs`
+has an opt-in test-host interface but is **not wired to actual EGL lifecycle or
+Minecraft**. Fixed-function rendering still requires real context integration,
+more matrix and attribute entry points, lighting semantics, client arrays
+and display-list behavior, plus tests against a real desktop GL implementation.
+Modern Minecraft requires a different set of desktop GL and GLSL compatibility
+features. These additions do not make the published APK compatible with either.
+
+`proton-bench` can now report low-percentile FPS and long-frame frequencies
+from externally captured frame intervals (see `docs/benchmarking.md`). There
+are still no Proton Minecraft recordings, FPS improvements or stability claims.
+Measurements must use the same real device and settings as the comparison.
+
+### Immediate-mode experiment
+
+`proton-compat::immediate::Recorder` is a context-owned Rust prototype for
+recording unlit legacy-style vertices, colors and one set of texture coordinates,
+matrix transforms, and assembling points, lines, triangles, strips, fans, quads
+and quad strips.
+An experimental Rust context registry supports independent state, explicit
+binding and destruction, but it is not connected to EGL lifecycle events.
+The `egl_smoke` example feeds a recorded textured quad to a small GLES test
+shader and checks a pixel using the selected GLES implementation. This validates only that
+isolated pipeline, not desktop GL compatibility: the recorder is **not wired to Minecraft or the launcher**. A feature-gated
+experimental desktop GL ABI is available to explicit hosts, but neither the
+normal APK nor Zalith uses it. Lighting, multitexturing, texture environments,
+client arrays, display lists, EGL lifecycle integration and many other semantics
+remain unimplemented. Software ANGLE is not a hardware or FPS test.
+
+A previous device report confirmed that the game used another renderer rather
+than this prototype. The reported frame rates therefore do not measure Proton.
+
+### Opt-in legacy entry points (host testing only)
+
+Build `proton-compat` with `--features experimental-legacy-ffi` to expose an
+experimental subset of desktop `glBegin`/`glEnd`, vertex, color, texture
+coordinate and matrix functions. The feature is **off in all standard APKs**.
+This is not a complete OpenGL API; do not enable it in Minecraft and expect it
+to work. A limited GLES draw backend exists separately in `proton-gl`; it is
+not automatically wired into the APK or EGL lifecycle.
+
+An explicit host must create state with `proton_legacy_create`, and bind it on
+the thread with `proton_legacy_bind`, providing a synchronous draw callback and
+user pointer. It must bind/unbind alongside the real EGL context, unbind before
+context switching/destruction and destroy the legacy state after unbinding. The
+callback receives GLES primitive mode, a pointer to `immediate::Vertex` (C
+layout: four f32 clip coordinates, four f32 color values, four f32 homogeneous
+texture coordinates), count and user pointer. It must consume or copy the data
+before returning, never unwind, and save/restore any GLES state it changes. It
+returns nonzero on success. Any host pointer and callback must remain valid until
+unbind. The host is responsible for choosing textures, managing real EGL
+lifecycle/context loss and preserving all GL state touched by the callback.
+`proton-gl`'s opt-in `legacy-host` feature provides an explicit host and a GLES
+backend for unlit vertex colors and one optional texture. The backend changes
+program, buffer, vertex attributes, and possibly texture state; it does **not**
+restore them. The embedding application must supply a dedicated VAO on GLES 3,
+preserve/restore state, and call create/bind/unbind/destroy around the matching
+EGL context. The host and the desktop entry points must share the **same linked
+instance** of `proton-compat`; loading another copy creates separate registries.
+Zalith and the released APK do not currently perform this integration.
+
+The Linux smoke example supports `PROTON_TEST_LEGACY_FFI=1` with an explicitly
+feature-enabled shim; it drives the ABI through a host callback, then draws a
+textured quad with the current GLES provider. This is an isolated test, not a
+Minecraft compatibility or performance result.
+
+The software smoke test also exercises the explicit `legacy-host` feature: it
+submits calls through the linked experimental ABI, renders textured and untextured
+quads through the reusable GLES backend, unbinds/rebinds and checks readback.
+Run with `cargo run -p proton-gl --features egl-smoke,legacy-host --example
+egl_smoke` plus the EGL environment noted in the root README. Software ANGLE
+may return GLES 3.1 even when GLES 2 was requested; this is not genuine GLES 2
+coverage or a Minecraft/real-device test.

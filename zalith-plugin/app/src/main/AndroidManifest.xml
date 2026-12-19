@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+    <application android:label="Proton prototype - not a game renderer"
+        android:hasCode="false" android:allowBackup="false" android:extractNativeLibs="true">
+        <!-- Zalith legacy/FCL-style discovery. False by default: this library
+             does not implement desktop OpenGL or Minecraft compatibility. -->
+        <meta-data android:name="zalithRendererPlugin" android:value="${protonDiscoverable}" />
+        <meta-data android:name="des" android:value="Proton prototype (not for Minecraft)" />
+        <meta-data android:name="renderer" android:value="ProtonPrototype:libproton_renderer.so:libEGL.so" />
+        <meta-data android:name="pojavEnv" android:value="LIBGL_ES=2:POJAV_RENDERER=opengles2" />
+    </application>
+</manifest>

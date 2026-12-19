@@ -1,0 +1,11 @@
+/target/
+
+/android/.gradle/
+/android/**/build/
+/android/app/src/main/jniLibs/
+
+/artifacts/
+
+/zalith-plugin/.gradle/
+/zalith-plugin/**/build/
+/zalith-plugin/app/src/main/jniLibs/

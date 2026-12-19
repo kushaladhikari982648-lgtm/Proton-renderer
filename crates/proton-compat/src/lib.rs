@@ -1,0 +1,377 @@
+//! Experimental GL ABI boundary for a future Zalith renderer plugin.
+//!
+//! This is **not** a desktop OpenGL implementation. GLES core calls are
+//! forwarded when provided by GLES; desktop GL, EGL, general GLSL translation,
+//! and Minecraft are unsupported. Do not install or advertise this library as a game renderer.
+#![allow(non_snake_case)]
+
+use std::cell::Cell;
+use std::ffi::{c_char, c_void};
+use std::sync::OnceLock;
+
+mod shader;
+pub mod matrix;
+pub mod immediate;
+pub mod contexts;
+#[cfg(feature = "experimental-legacy-ffi")]
+pub mod legacy_ffi;
+
+const GL_NO_ERROR: u32 = 0;
+const GL_INVALID_OPERATION: u32 = 0x0502;
+
+/// Host-supplied function resolver. Returned pointers must use the GLES ABI.
+pub type Resolver = unsafe extern "C" fn(*const c_char) -> *const c_void;
+enum Backend { Custom(Resolver), System(usize) }
+static BACKEND: OnceLock<Backend> = OnceLock::new();
+thread_local! { static SHIM_ERROR: Cell<u32> = const { Cell::new(GL_NO_ERROR) }; }
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+#[link(name = "dl")]
+extern "C" {
+    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+fn system_backend() -> Backend {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        // SAFETY: static names are NUL-terminated; successful handles are
+        // deliberately kept alive for the process because functions are cached.
+        unsafe {
+            let mut handle = dlopen(b"libGLESv2.so\0".as_ptr().cast(), 2);
+            #[cfg(target_os = "linux")]
+            if handle.is_null() { handle = dlopen(b"libGLESv2.so.2\0".as_ptr().cast(), 2); }
+            Backend::System(handle as usize)
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    { Backend::System(0) }
+}
+
+fn record_error() { record_error_code(GL_INVALID_OPERATION); }
+fn record_error_code(code: u32) {
+    SHIM_ERROR.with(|error| { if error.get() == GL_NO_ERROR { error.set(code); } });
+}
+/// Resolve a NUL-terminated symbol from the selected backend, returning 0 when
+/// unavailable. The backend is selected on the first lookup and never unloaded.
+fn lookup(name: &'static [u8]) -> usize {
+    match BACKEND.get_or_init(system_backend) {
+        // SAFETY: the host guarantees the custom resolver contract, and names
+        // passed by the wrappers are static NUL-terminated strings.
+        Backend::Custom(resolve) => unsafe { resolve(name.as_ptr().cast()) as usize },
+        Backend::System(handle) => {
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            {
+                if *handle == 0 { return 0; }
+                // SAFETY: handle is a live dlopen handle, and `name` is static
+                // NUL-terminated data. The library remains open for the process.
+                unsafe { dlsym(*handle as *mut c_void, name.as_ptr().cast()) as usize }
+            }
+            #[cfg(not(any(target_os = "android", target_os = "linux")))]
+            { let _ = (handle, name); 0 }
+        }
+    }
+}
+
+/// Set a host resolver before **any** forwarded call. Returns 1 on success, 0
+/// for a null pointer or if a backend is already selected. Zalith itself does
+/// not currently call this function; without a host it uses system GLESv2.
+///
+/// # Safety
+/// The resolver must be callable concurrently for the life of the process and
+/// return null or a valid, stable GLES function pointer matching the requested
+/// symbol and ABI. It must not unwind or recursively enter these wrappers. It
+/// must resolve functions for the same GLES provider as the active EGL context.
+#[no_mangle]
+pub unsafe extern "C" fn proton_renderer_set_resolver(resolver: Option<Resolver>) -> i32 {
+    match resolver { Some(r) if BACKEND.set(Backend::Custom(r)).is_ok() => 1, _ => 0 }
+}
+
+/// ABI version of this experimental bridge. This does not mean Minecraft or
+/// desktop OpenGL compatibility is implemented.
+#[no_mangle]
+pub extern "C" fn proton_renderer_abi_version() -> u32 { 1 }
+
+// Each wrapper caches an explicitly typed pointer after the first lookup. A
+// missing function records a thread-local GL_INVALID_OPERATION and returns a
+// safe default. It cannot emulate desktop functions absent from the library.
+macro_rules! forward {
+    ($name:ident ( $($arg:ident : $ty:ty),* $(,)? )) => {
+        /// # Safety
+        /// A compatible GLES context must be current on this thread. Pointer
+        /// arguments must satisfy the corresponding GLES API's validity rules.
+        #[no_mangle]
+        pub unsafe extern "system" fn $name($($arg: $ty),*) {
+            type Entry = unsafe extern "system" fn($($ty),*);
+            static ENTRY: OnceLock<usize> = OnceLock::new();
+            let address = *ENTRY.get_or_init(|| lookup(concat!(stringify!($name), "\0").as_bytes()));
+            if address == 0 { record_error(); return; }
+            // SAFETY: the symbol and backend resolver must match this GLES ABI.
+            let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+            // SAFETY: the caller guarantees a current context and valid arguments.
+            unsafe { function($($arg),*) }
+        }
+    };
+    ($(#[$meta:meta])* $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ret:ty, $fallback:expr) => {
+        $(#[$meta])*
+        /// # Safety
+        /// A compatible GLES context must be current on this thread. Pointer
+        /// arguments must satisfy the corresponding GLES API's validity rules.
+        #[no_mangle]
+        pub unsafe extern "system" fn $name($($arg: $ty),*) -> $ret {
+            type Entry = unsafe extern "system" fn($($ty),*) -> $ret;
+            static ENTRY: OnceLock<usize> = OnceLock::new();
+            let address = *ENTRY.get_or_init(|| lookup(concat!(stringify!($name), "\0").as_bytes()));
+            if address == 0 { record_error(); return $fallback; }
+            // SAFETY: GLES defines this symbol's signature as Entry; the custom
+            // resolver contract requires the same ABI. The backend stays loaded.
+            let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+            // SAFETY: caller guarantees context and GLES pointer-argument rules.
+            unsafe { function($($arg),*) }
+        }
+    };
+}
+
+/// Return shim errors first, then the underlying GLES error. No active GL
+/// version or extensions are fabricated.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread for driver errors.
+#[no_mangle]
+pub unsafe extern "system" fn glGetError() -> u32 {
+    let pending = SHIM_ERROR.with(|e| e.replace(GL_NO_ERROR));
+    if pending != GL_NO_ERROR { return pending; }
+    type Entry = unsafe extern "system" fn() -> u32;
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = *ENTRY.get_or_init(|| lookup(b"glGetError\0"));
+    if address == 0 { return GL_INVALID_OPERATION; }
+    // SAFETY: lookup provides the GLES glGetError entry and retains its library.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    // SAFETY: caller guarantees a current context.
+    unsafe { function() }
+}
+
+forward!(glGetString(name: u32) -> *const u8, std::ptr::null());
+forward!(glGetIntegerv(name: u32, value: *mut i32));
+forward!(glViewport(x: i32, y: i32, width: i32, height: i32));
+forward!(glClearColor(r: f32, g: f32, b: f32, a: f32));
+
+/// Desktop OpenGL `glClearDepth` mapped to GLES `glClearDepthf`.
+/// Values are clamped to the standard depth interval before conversion.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glClearDepth(depth: f64) {
+    // SAFETY: forwarded function has the same context precondition.
+    unsafe { glClearDepthf(depth.clamp(0.0, 1.0) as f32) };
+}
+
+/// Desktop OpenGL `glDepthRange` mapped to GLES `glDepthRangef`.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glDepthRange(near: f64, far: f64) {
+    // SAFETY: forwarded function has the same context precondition.
+    unsafe { glDepthRangef(near.clamp(0.0, 1.0) as f32, far.clamp(0.0, 1.0) as f32) };
+}
+forward!(glClear(mask: u32));
+forward!(glEnable(cap: u32));
+forward!(glDisable(cap: u32));
+forward!(glDrawArrays(mode: u32, first: i32, count: i32));
+forward!(glDrawElements(mode: u32, count: i32, kind: u32, indices: *const c_void));
+forward!(glGenBuffers(n: i32, buffers: *mut u32));
+forward!(glDeleteBuffers(n: i32, buffers: *const u32));
+forward!(glBindBuffer(target: u32, buffer: u32));
+forward!(glBufferData(target: u32, size: isize, data: *const c_void, usage: u32));
+forward!(glBufferSubData(target: u32, offset: isize, size: isize, data: *const c_void));
+forward!(glCreateShader(kind: u32) -> u32, 0);
+/// Submit shader source. With `PROTON_EXPERIMENTAL_GLSL150=1`, a narrowly
+/// defined GLSL 1.50 subset is adapted to GLSL ES 3.00 before submission.
+/// All other inputs are passed through unchanged. This does not provide full
+/// desktop GLSL compatibility. The driver owns compilation and error reporting.
+///
+/// # Safety
+/// A compatible GLES context must be current. Arrays and source strings must
+/// satisfy the GLES glShaderSource pointer, count, and length requirements.
+#[no_mangle]
+pub unsafe extern "system" fn glShaderSource(shader: u32, count: i32, strings: *const *const c_char, lengths: *const i32) {
+    type Entry = unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = *ENTRY.get_or_init(|| lookup(b"glShaderSource\0"));
+    if address == 0 { record_error(); return; }
+    // SAFETY: the backend contract supplies the actual GLES function signature
+    // and the selected shared library remains loaded throughout the process.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    if std::env::var_os("PROTON_EXPERIMENTAL_GLSL150").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        // SAFETY: the caller supplies valid source arrays as required above.
+        if let Some(source) = unsafe { collect_shader_source(count, strings, lengths) }.and_then(|s| shader::translate_150(&s)) {
+            let size = source.len() as i32; // collection limit keeps this in range
+            let pointer = source.as_ptr().cast::<c_char>();
+            // SAFETY: the source, length and pointer remain valid during the
+            // call; GLES copies source before returning.
+            unsafe { function(shader, 1, &pointer, &size) };
+            return;
+        }
+    }
+    // SAFETY: caller guarantees the original glShaderSource arguments are valid.
+    unsafe { function(shader, count, strings, lengths) };
+}
+
+/// Collect bounded sources without assuming NUL termination for explicit lengths.
+/// Invalid/unusual inputs pass through to the backend rather than being rewritten.
+unsafe fn collect_shader_source(count: i32, strings: *const *const c_char, lengths: *const i32) -> Option<Vec<u8>> {
+    const LIMIT: usize = 1024 * 1024;
+    if !(1..=1024).contains(&count) || strings.is_null() { return None; }
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        // SAFETY: caller guarantees arrays contain count entries.
+        let pointer = unsafe { *strings.add(i) };
+        if pointer.is_null() { return None; }
+        // SAFETY: the optional lengths array has count entries if non-null.
+        let length = if lengths.is_null() { -1 } else { unsafe { *lengths.add(i) } };
+        let bytes = if length < 0 {
+            // SAFETY: a negative or absent length requires a NUL-terminated string.
+            unsafe { std::ffi::CStr::from_ptr(pointer) }.to_bytes()
+        } else {
+            let n = length as usize;
+            if n > LIMIT { return None; }
+            // SAFETY: the caller guarantees at least length readable bytes.
+            unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), n) }
+        };
+        if out.len().checked_add(bytes.len())? > LIMIT { return None; }
+        out.try_reserve(bytes.len()).ok()?;
+        out.extend_from_slice(bytes);
+    }
+    Some(out)
+}
+forward!(glCompileShader(shader: u32));
+forward!(glGetShaderiv(shader: u32, pname: u32, params: *mut i32));
+forward!(glGetShaderInfoLog(shader: u32, size: i32, length: *mut i32, log: *mut c_char));
+forward!(glDeleteShader(shader: u32));
+forward!(glCreateProgram() -> u32, 0);
+forward!(glAttachShader(program: u32, shader: u32));
+forward!(glDetachShader(program: u32, shader: u32));
+forward!(glBindAttribLocation(program: u32, index: u32, name: *const c_char));
+forward!(glLinkProgram(program: u32));
+forward!(glGetProgramiv(program: u32, pname: u32, params: *mut i32));
+forward!(glGetProgramInfoLog(program: u32, size: i32, length: *mut i32, log: *mut c_char));
+forward!(glUseProgram(program: u32));
+forward!(glDeleteProgram(program: u32));
+forward!(glGetUniformLocation(program: u32, name: *const c_char) -> i32, -1);
+forward!(glUniform1i(location: i32, value: i32));
+forward!(glUniformMatrix4fv(location: i32, count: i32, transpose: u8, value: *const f32));
+forward!(glEnableVertexAttribArray(index: u32));
+forward!(glVertexAttribPointer(index: u32, size: i32, kind: u32, normalized: u8, stride: i32, pointer: *const c_void));
+forward!(glActiveTexture(texture: u32));
+forward!(glGenTextures(n: i32, textures: *mut u32));
+forward!(glDeleteTextures(n: i32, textures: *const u32));
+forward!(glBindTexture(target: u32, texture: u32));
+forward!(glTexParameteri(target: u32, pname: u32, value: i32));
+forward!(glTexImage2D(target: u32, level: i32, internal: i32, width: i32, height: i32, border: i32, format: u32, kind: u32, pixels: *const c_void));
+
+include!("gles_generated.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{ffi::CStr, sync::atomic::{AtomicU32, Ordering}};
+    static CLEAR: AtomicU32 = AtomicU32::new(0);
+    static CLEAR_DEPTH: AtomicU32 = AtomicU32::new(0);
+    static RANGE_NEAR: AtomicU32 = AtomicU32::new(0);
+    static RANGE_FAR: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "system" fn clear_depth(value: f32) { CLEAR_DEPTH.store(value.to_bits(), Ordering::SeqCst); }
+    unsafe extern "system" fn depth_range(near: f32, far: f32) {
+        RANGE_NEAR.store(near.to_bits(), Ordering::SeqCst);
+        RANGE_FAR.store(far.to_bits(), Ordering::SeqCst);
+    }
+    unsafe extern "system" fn clear(mask: u32) { CLEAR.store(mask, Ordering::SeqCst); }
+    unsafe extern "system" fn error() -> u32 { 0 }
+    unsafe extern "system" fn version(_name: u32) -> *const u8 { b"OpenGL ES mock\0".as_ptr() }
+    unsafe extern "system" fn get_string_i(name: u32, index: u32) -> *const u8 {
+        if name == 0x1f03 && index == 7 { b"mock_extension\0".as_ptr() } else { std::ptr::null() }
+    }
+    unsafe extern "system" fn map_buffer(_target: u32, offset: isize, length: isize, access: u32) -> *mut c_void {
+        assert_eq!((offset, length, access), (4, 8, 1));
+        std::ptr::NonNull::<u8>::dangling().as_ptr().cast()
+    }
+    unsafe extern "system" fn callback(_source: u32, _kind: u32, id: u32, _severity: u32, _len: i32, _message: *const c_char, user: *const c_void) {
+        assert_eq!(id, 42);
+        assert_eq!(user as usize, 123);
+        CLEAR.store(id, Ordering::SeqCst);
+    }
+    unsafe extern "system" fn debug_message_callback(cb: Option<unsafe extern "system" fn(u32, u32, u32, u32, i32, *const c_char, *const c_void)>, user: *const c_void) {
+        if let Some(cb) = cb {
+            // SAFETY: callback is provided by the test with its specified ABI.
+            unsafe { cb(1, 2, 42, 3, 0, std::ptr::null(), user) };
+        }
+    }
+    unsafe extern "C" fn resolver(name: *const c_char) -> *const c_void {
+        // SAFETY: wrapper provides static NUL-terminated symbol names.
+        match unsafe { CStr::from_ptr(name) }.to_bytes() {
+            b"glClear" => clear as *const c_void,
+            b"glClearDepthf" => clear_depth as *const c_void,
+            b"glDepthRangef" => depth_range as *const c_void,
+            b"glGetError" => error as *const c_void,
+            b"glGetString" => version as *const c_void,
+            b"glGetStringi" => get_string_i as *const c_void,
+            b"glMapBufferRange" => map_buffer as *const c_void,
+            b"glDebugMessageCallback" => debug_message_callback as *const c_void,
+            _ => std::ptr::null(),
+        }
+    }
+    #[test]
+    fn source_collection_supports_mixed_lengths_and_limits() {
+        let a = b"#version ";
+        let b = b"150\nvoid main() {}\0ignored";
+        let strings = [a.as_ptr().cast(), b.as_ptr().cast()];
+        let lengths = [a.len() as i32, -1];
+        // SAFETY: both buffers and arrays remain live and follow GLES length rules.
+        unsafe {
+            assert_eq!(collect_shader_source(2, strings.as_ptr(), lengths.as_ptr()).unwrap(), b"#version 150\nvoid main() {}");
+            assert!(collect_shader_source(0, strings.as_ptr(), lengths.as_ptr()).is_none());
+            assert!(collect_shader_source(1025, strings.as_ptr(), lengths.as_ptr()).is_none());
+            let too_large = [1024 * 1024 + 1, -1];
+            assert!(collect_shader_source(2, strings.as_ptr(), too_large.as_ptr()).is_none());
+        }
+    }
+    #[test]
+    fn dispatches_known_symbols_and_reports_missing_per_thread() {
+        // SAFETY: test resolver is static, returns correctly typed function
+        // pointers and only emulates functions that do not access GPU state.
+        unsafe {
+            assert_eq!(proton_renderer_set_resolver(Some(resolver)), 1);
+            assert_eq!(proton_renderer_set_resolver(Some(resolver)), 0);
+            glClear(0x4000);
+            assert_eq!(CLEAR.load(Ordering::SeqCst), 0x4000);
+            glClearDepth(1.75);
+            assert_eq!(f32::from_bits(CLEAR_DEPTH.load(Ordering::SeqCst)), 1.0);
+            glClearDepth(0.25);
+            assert_eq!(f32::from_bits(CLEAR_DEPTH.load(Ordering::SeqCst)), 0.25);
+            glDepthRange(-0.5, 0.75);
+            assert_eq!(f32::from_bits(RANGE_NEAR.load(Ordering::SeqCst)), 0.0);
+            assert_eq!(f32::from_bits(RANGE_FAR.load(Ordering::SeqCst)), 0.75);
+            assert_eq!(CStr::from_ptr(glGetString(0).cast()).to_bytes(), b"OpenGL ES mock");
+            assert_eq!(CStr::from_ptr(glGetStringi(0x1f03, 7).cast()).to_bytes(), b"mock_extension");
+            assert_eq!(glMapBufferRange(0, 4, 8, 1), std::ptr::NonNull::<u8>::dangling().as_ptr().cast());
+            glDebugMessageCallback(Some(callback), 123usize as *const c_void);
+            assert_eq!(CLEAR.load(Ordering::SeqCst), 42);
+            assert_eq!(glIsBuffer(77), 0); // absent generated boolean function
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert!(glFenceSync(0, 0).is_null()); // absent generated pointer function
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert_eq!(glGetAttribLocation(0, std::ptr::null()), -1);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert_eq!(glClientWaitSync(std::ptr::null_mut(), 0, 0), 0x911d);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            glDrawArrays(0,0,3);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+            assert_eq!(glGetError(), GL_NO_ERROR);
+            glDrawArrays(0,0,3);
+            let other = std::thread::spawn(|| glGetError()).join().unwrap();
+            assert_eq!(other, GL_NO_ERROR);
+            assert_eq!(glGetError(), GL_INVALID_OPERATION);
+        }
+    }
+}
