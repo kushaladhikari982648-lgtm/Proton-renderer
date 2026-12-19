@@ -5,6 +5,9 @@ pub mod capabilities;
 pub mod chunk;
 pub mod textured;
 pub mod world;
+pub mod legacy;
+#[cfg(feature = "legacy-host")]
+pub mod legacy_host;
 
 const VERTEX: &[u8] = b"attribute vec2 position;\nvoid main() { gl_Position = vec4(position, 0.0, 1.0); }\n\0";
 const FRAGMENT: &[u8] = b"precision mediump float;\nvoid main() { gl_FragColor = vec4(0.2, 0.8, 0.9, 1.0); }\n\0";

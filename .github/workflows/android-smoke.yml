@@ -30,6 +30,8 @@ jobs:
         run: ./.github/scripts/ci-run.sh cargo test --workspace
       - name: Test experimental legacy ABI
         run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
+      - name: Test explicit legacy GLES host
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-gl --features legacy-host
       - name: Install cargo-ndk
         run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
       - name: Set up Gradle
@@ -63,3 +65,7 @@ jobs:
               grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "/tmp/proton-$abi.symbols"
             done
           done
+      - name: Cross-build explicit GLES host for Android (not an APK)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh cargo ndk -t arm64-v8a -t armeabi-v7a build -p proton-gl --release --features legacy-host

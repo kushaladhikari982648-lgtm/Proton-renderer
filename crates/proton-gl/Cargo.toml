@@ -7,13 +7,12 @@ rust-version.workspace = true
 
 [dependencies]
 proton-core = { path = "../proton-core" }
+proton-compat = { path = "../proton-compat" }
 
 [features]
 egl-smoke = []
+legacy-host = ["proton-compat/experimental-legacy-ffi"]
 
 [[example]]
 name = "egl_smoke"
 required-features = ["egl-smoke"]
-
-[dev-dependencies]
-proton-compat = { path = "../proton-compat" }

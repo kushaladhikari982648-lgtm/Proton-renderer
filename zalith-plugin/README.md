@@ -98,9 +98,9 @@ draws, and checks a pixel. This is not a Minecraft compatibility test.
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
 GLES float calls. The matrix math/stack in `crates/proton-compat/src/matrix.rs`
-is unit-tested groundwork only: it is **not wired to GL contexts or draws**.
-Fixed-function rendering still requires per-context state, matrix and attribute
-entry points, shader generation, texture and lighting semantics, client arrays
+has an opt-in test-host interface but is **not wired to actual EGL lifecycle or
+Minecraft**. Fixed-function rendering still requires real context integration,
+more matrix and attribute entry points, lighting semantics, client arrays
 and display-list behavior, plus tests against a real desktop GL implementation.
 Modern Minecraft requires a different set of desktop GL and GLSL compatibility
 features. These additions do not make the published APK compatible with either.
@@ -135,7 +135,8 @@ Build `proton-compat` with `--features experimental-legacy-ffi` to expose an
 experimental subset of desktop `glBegin`/`glEnd`, vertex, color, texture
 coordinate and matrix functions. The feature is **off in all standard APKs**.
 This is not a complete OpenGL API; do not enable it in Minecraft and expect it
-to work. No GPU draw backend or EGL integration is included in the ABI.
+to work. A limited GLES draw backend exists separately in `proton-gl`; it is
+not automatically wired into the APK or EGL lifecycle.
 
 An explicit host must create state with `proton_legacy_create`, and bind it on
 the thread with `proton_legacy_bind`, providing a synchronous draw callback and
@@ -146,11 +147,26 @@ layout: four f32 clip coordinates, four f32 color values, four f32 homogeneous
 texture coordinates), count and user pointer. It must consume or copy the data
 before returning, never unwind, and save/restore any GLES state it changes. It
 returns nonzero on success. Any host pointer and callback must remain valid until
-unbind. The host is responsible for compiling shaders, uploading geometry,
-drawing and selecting the texture, plus real EGL lifecycle/context loss.
-Zalith does not currently perform any of these steps.
+unbind. The host is responsible for choosing textures, managing real EGL
+lifecycle/context loss and preserving all GL state touched by the callback.
+`proton-gl`'s opt-in `legacy-host` feature provides an explicit host and a GLES
+backend for unlit vertex colors and one optional texture. The backend changes
+program, buffer, vertex attributes, and possibly texture state; it does **not**
+restore them. The embedding application must supply a dedicated VAO on GLES 3,
+preserve/restore state, and call create/bind/unbind/destroy around the matching
+EGL context. The host and the desktop entry points must share the **same linked
+instance** of `proton-compat`; loading another copy creates separate registries.
+Zalith and the released APK do not currently perform this integration.
 
 The Linux smoke example supports `PROTON_TEST_LEGACY_FFI=1` with an explicitly
 feature-enabled shim; it drives the ABI through a host callback, then draws a
 textured quad with the current GLES provider. This is an isolated test, not a
 Minecraft compatibility or performance result.
+
+The software smoke test also exercises the explicit `legacy-host` feature: it
+submits calls through the linked experimental ABI, renders textured and untextured
+quads through the reusable GLES backend, unbinds/rebinds and checks readback.
+Run with `cargo run -p proton-gl --features egl-smoke,legacy-host --example
+egl_smoke` plus the EGL environment noted in the root README. Software ANGLE
+may return GLES 3.1 even when GLES 2 was requested; this is not genuine GLES 2
+coverage or a Minecraft/real-device test.

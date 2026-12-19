@@ -14,7 +14,7 @@ pub mod matrix;
 pub mod immediate;
 pub mod contexts;
 #[cfg(feature = "experimental-legacy-ffi")]
-mod legacy_ffi;
+pub mod legacy_ffi;
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;
