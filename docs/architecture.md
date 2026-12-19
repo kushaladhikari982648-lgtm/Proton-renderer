@@ -110,10 +110,12 @@ an unverified target, especially with an empty cache.
 A separate `zalith-plugin/` prototype uses the legacy Zalith/FCL renderer
 metadata format and builds a package with `libproton_renderer.so`. Discovery is
 disabled by default. The library forwards GLES core ABI calls where the driver provides them and
-must not be used for Minecraft: desktop GL semantics, GLSL translation, dynamic
+must not be used for Minecraft: desktop GL semantics, general GLSL translation, dynamic
 procedure resolution, launcher EGL/provider behavior and compatibility tests
 remain unimplemented. See `zalith-plugin/README.md` for source references and
-explicit limitations. The standalone Android smoke app is not the plugin.
+explicit limitations. An opt-in GLSL 1.50-to-ES 3.00 source rewrite handles only
+a narrow smoke-test subset; it is not a general translator. The standalone
+Android smoke app is not the plugin.
 
 ## Compatibility and integration (planned)
 

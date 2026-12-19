@@ -110,6 +110,61 @@ macro_rules! load_backend {
         }
     }};
 }
+// Compile and link small desktop GLSL 1.50 shaders through the selected GL
+// table. A real GLES 3 driver must compile the shim's translated sources.
+fn test_desktop_shaders(gl: &Gl, read: unsafe extern "system" fn(i32,i32,i32,i32,u32,u32,*mut c_void)) -> Result<(), String> {
+    // SAFETY: the caller has a current GLES3 context, Gl holds correctly typed
+    // function pointers, and the source arrays remain alive until submission.
+    unsafe {
+        let sources: [(u32, &[u8], &[u8]); 2] = [
+            (0x8B31, b"#version ", b"150\nvoid main() { vec2 p = gl_VertexID == 0 ? vec2(-1.0, -1.0) : (gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0)); gl_Position = vec4(p, 0.0, 1.0); }"),
+            (0x8B30, b"#version ", b"150\nout vec4 fragColor; void main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }"),
+        ];
+        let mut shaders = Vec::new();
+        for (kind, first, second) in sources {
+            let shader = (gl.create_shader)(kind);
+            let pointers = [first.as_ptr().cast(), second.as_ptr().cast()];
+            let lengths = [first.len() as i32, second.len() as i32];
+            (gl.shader_source)(shader, 2, pointers.as_ptr(), lengths.as_ptr());
+            (gl.compile_shader)(shader);
+            let mut status = 0;
+            (gl.get_shader_iv)(shader, 0x8B81, &mut status);
+            if status == 0 {
+                let mut log = [0u8; 1024];
+                let mut length = 0;
+                (gl.get_shader_info_log)(shader, log.len() as i32, &mut length, log.as_mut_ptr().cast());
+                (gl.delete_shader)(shader);
+                for id in shaders { (gl.delete_shader)(id); }
+                return Err(format!("desktop GLSL shader failed: {}", String::from_utf8_lossy(&log[..(length.max(0) as usize).min(log.len())])));
+            }
+            shaders.push(shader);
+        }
+        let program = (gl.create_program)();
+        for &shader in &shaders { (gl.attach_shader)(program, shader); }
+        (gl.link_program)(program);
+        let mut status = 0;
+        (gl.get_program_iv)(program, 0x8B82, &mut status);
+        let mut log = [0u8; 1024];
+        let mut length = 0;
+        if status == 0 { (gl.get_program_info_log)(program, log.len() as i32, &mut length, log.as_mut_ptr().cast()); }
+        for shader in shaders { (gl.detach_shader)(program, shader); (gl.delete_shader)(shader); }
+        if status == 0 {
+            (gl.delete_program)(program);
+            return Err(format!("desktop GLSL link failed: {}", String::from_utf8_lossy(&log[..(length.max(0) as usize).min(log.len())])));
+        }
+        (gl.use_program)(program);
+        (gl.draw_arrays)(4, 0, 3);
+        let mut pixel = [0u8; 4];
+        read(32, 32, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+        (gl.use_program)(0);
+        (gl.delete_program)(program);
+        if pixel[0] < 250 || pixel[1] > 5 || pixel[2] > 5 {
+            return Err(format!("translated shader draw produced wrong pixel: {pixel:?}"));
+        }
+    }
+    println!("experimental GLSL 150 shaders compiled, linked and rendered");
+    Ok(())
+}
 fn run(version: i32) -> Result<(), String> {
     let _context = Context::new(version)?;
     let shim = optional_shim()?;
@@ -159,6 +214,11 @@ fn run(version: i32) -> Result<(), String> {
     unsafe {
         let mut vao = 0;
         if let Some((gen, bind, _)) = vao_functions { gen(1, &mut vao); bind(vao); }
+        if version == 3 && std::env::var_os("PROTON_TEST_GLSL150").is_some() {
+            if shim.is_none() { return Err("GLSL 150 test requires PROTON_GLES_SHIM".into()); }
+            viewport(0, 0, 64, 64);
+            test_desktop_shaders(&gl, read)?;
+        }
         let version_string = get_string(0x1F02);
         if version_string.is_null() { return Err("glGetString(GL_VERSION) failed".into()); }
         println!("requested GLES {version}, backend {}: {}", if shim.is_some() { "prototype shim" } else { "direct" }, CStr::from_ptr(version_string.cast()).to_string_lossy());

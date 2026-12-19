@@ -1,13 +1,15 @@
 //! Experimental GL ABI boundary for a future Zalith renderer plugin.
 //!
-//! This is **not** a desktop OpenGL implementation. Only a small GLES2-shaped
-//! core is forwarded when provided by GLES; desktop GL, EGL, GLSL translation, and Minecraft are
-//! unsupported. Do not install or advertise this library as a game renderer.
+//! This is **not** a desktop OpenGL implementation. GLES core calls are
+//! forwarded when provided by GLES; desktop GL, EGL, general GLSL translation,
+//! and Minecraft are unsupported. Do not install or advertise this library as a game renderer.
 #![allow(non_snake_case)]
 
 use std::cell::Cell;
 use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
+
+mod shader;
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;
@@ -158,7 +160,65 @@ forward!(glBindBuffer(target: u32, buffer: u32));
 forward!(glBufferData(target: u32, size: isize, data: *const c_void, usage: u32));
 forward!(glBufferSubData(target: u32, offset: isize, size: isize, data: *const c_void));
 forward!(glCreateShader(kind: u32) -> u32, 0);
-forward!(glShaderSource(shader: u32, count: i32, strings: *const *const c_char, lengths: *const i32));
+/// Submit shader source. With `PROTON_EXPERIMENTAL_GLSL150=1`, a narrowly
+/// defined GLSL 1.50 subset is adapted to GLSL ES 3.00 before submission.
+/// All other inputs are passed through unchanged. This does not provide full
+/// desktop GLSL compatibility. The driver owns compilation and error reporting.
+///
+/// # Safety
+/// A compatible GLES context must be current. Arrays and source strings must
+/// satisfy the GLES glShaderSource pointer, count, and length requirements.
+#[no_mangle]
+pub unsafe extern "system" fn glShaderSource(shader: u32, count: i32, strings: *const *const c_char, lengths: *const i32) {
+    type Entry = unsafe extern "system" fn(u32, i32, *const *const c_char, *const i32);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = *ENTRY.get_or_init(|| lookup(b"glShaderSource\0"));
+    if address == 0 { record_error(); return; }
+    // SAFETY: the backend contract supplies the actual GLES function signature
+    // and the selected shared library remains loaded throughout the process.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    if std::env::var_os("PROTON_EXPERIMENTAL_GLSL150").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        // SAFETY: the caller supplies valid source arrays as required above.
+        if let Some(source) = unsafe { collect_shader_source(count, strings, lengths) }.and_then(|s| shader::translate_150(&s)) {
+            let size = source.len() as i32; // collection limit keeps this in range
+            let pointer = source.as_ptr().cast::<c_char>();
+            // SAFETY: the source, length and pointer remain valid during the
+            // call; GLES copies source before returning.
+            unsafe { function(shader, 1, &pointer, &size) };
+            return;
+        }
+    }
+    // SAFETY: caller guarantees the original glShaderSource arguments are valid.
+    unsafe { function(shader, count, strings, lengths) };
+}
+
+/// Collect bounded sources without assuming NUL termination for explicit lengths.
+/// Invalid/unusual inputs pass through to the backend rather than being rewritten.
+unsafe fn collect_shader_source(count: i32, strings: *const *const c_char, lengths: *const i32) -> Option<Vec<u8>> {
+    const LIMIT: usize = 1024 * 1024;
+    if !(1..=1024).contains(&count) || strings.is_null() { return None; }
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        // SAFETY: caller guarantees arrays contain count entries.
+        let pointer = unsafe { *strings.add(i) };
+        if pointer.is_null() { return None; }
+        // SAFETY: the optional lengths array has count entries if non-null.
+        let length = if lengths.is_null() { -1 } else { unsafe { *lengths.add(i) } };
+        let bytes = if length < 0 {
+            // SAFETY: a negative or absent length requires a NUL-terminated string.
+            unsafe { std::ffi::CStr::from_ptr(pointer) }.to_bytes()
+        } else {
+            let n = length as usize;
+            if n > LIMIT { return None; }
+            // SAFETY: the caller guarantees at least length readable bytes.
+            unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), n) }
+        };
+        if out.len().checked_add(bytes.len())? > LIMIT { return None; }
+        out.try_reserve(bytes.len()).ok()?;
+        out.extend_from_slice(bytes);
+    }
+    Some(out)
+}
 forward!(glCompileShader(shader: u32));
 forward!(glGetShaderiv(shader: u32, pname: u32, params: *mut i32));
 forward!(glGetShaderInfoLog(shader: u32, size: i32, length: *mut i32, log: *mut c_char));
@@ -222,6 +282,21 @@ mod tests {
             b"glMapBufferRange" => map_buffer as *const c_void,
             b"glDebugMessageCallback" => debug_message_callback as *const c_void,
             _ => std::ptr::null(),
+        }
+    }
+    #[test]
+    fn source_collection_supports_mixed_lengths_and_limits() {
+        let a = b"#version ";
+        let b = b"150\nvoid main() {}\0ignored";
+        let strings = [a.as_ptr().cast(), b.as_ptr().cast()];
+        let lengths = [a.len() as i32, -1];
+        // SAFETY: both buffers and arrays remain live and follow GLES length rules.
+        unsafe {
+            assert_eq!(collect_shader_source(2, strings.as_ptr(), lengths.as_ptr()).unwrap(), b"#version 150\nvoid main() {}");
+            assert!(collect_shader_source(0, strings.as_ptr(), lengths.as_ptr()).is_none());
+            assert!(collect_shader_source(1025, strings.as_ptr(), lengths.as_ptr()).is_none());
+            let too_large = [1024 * 1024 + 1, -1];
+            assert!(collect_shader_source(2, strings.as_ptr(), too_large.as_ptr()).is_none());
         }
     }
     #[test]

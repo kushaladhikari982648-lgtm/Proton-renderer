@@ -13,7 +13,7 @@ These entry points only work when the current provider implements them; an
 exported symbol is **not** a capability claim.
 It returns the driver's actual version and does not claim desktop OpenGL. It
 has no EGL implementation, desktop GL translation, GLX/procedure lookup,
-legacy fixed function, shader translation, or Minecraft support. Android
+legacy fixed function, general shader translation, or Minecraft support. Android
 launcher GL/EGL library loading and same-provider behavior have not been tested.
 When system GLES is not the active provider (e.g. ANGLE), forwarding to it is
 not valid. A host can explicitly provide a resolver **before any call** using
@@ -70,3 +70,24 @@ Missing driver functions set a thread-local `GL_INVALID_OPERATION` and return a
 zero/null fallback. Calling code must still check the real context version and
 extensions. Export tests do not prove the driver provides these functions or
 that desktop applications can run.
+
+## Experimental GLSL 1.50 smoke path
+
+A narrow source adaptation is available **only** when the hosting process sets
+`PROTON_EXPERIMENTAL_GLSL150=1`. It changes an initial `#version 150` directive
+to `#version 300 es`, adds default float/int precision, and preserves original
+line numbers. It accepts concatenated source strings with explicit or NUL-
+terminated lengths up to a total of 1 MiB. Inputs with additional preprocessor
+directives, leading comments, other versions/profiles, NULs or invalid UTF-8
+are forwarded unchanged. It is not a GLSL parser and does not translate desktop-
+only language features, macros, extensions, uniforms, or shader-pack behavior.
+The driver may reject even inputs accepted by this small rewrite. `glGetShaderSource`
+returns the rewritten source for adapted shaders, not the original. The feature
+requires a compatible GLES 3 context and is **not enabled in the plugin**.
+
+To test this path with a locally available EGL/GLES provider, build the release
+library and run the existing `egl_smoke` example as described in the root
+README, setting `PROTON_GLES_SHIM` to the resulting shared library and also
+`PROTON_EXPERIMENTAL_GLSL150=1 PROTON_TEST_GLSL150=1`. The test submits a simple
+vertex and fragment shader split across input strings, compiles and links them,
+draws, and checks a pixel. This is not a Minecraft compatibility test.

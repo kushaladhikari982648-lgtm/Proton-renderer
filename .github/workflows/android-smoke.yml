@@ -26,6 +26,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Test Rust workspace
+        run: ./.github/scripts/ci-run.sh cargo test --workspace
       - name: Install cargo-ndk
         run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
       - name: Set up Gradle
