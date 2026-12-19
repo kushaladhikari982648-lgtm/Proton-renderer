@@ -1,0 +1,46 @@
+name: One-time prototype direct transfer
+on:
+  workflow_dispatch:
+    inputs:
+      destination:
+        description: 'One-use HTTPS transfer endpoint (does not store APK on GitHub)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  private-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK and NDK
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - run: cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build discovery-only prototype
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./scripts/build-zalith-prototype.sh
+          gradle -p zalith-plugin --no-daemon :app:assembleDebug -PprotonDiscoverable=true
+      - name: Verify and transfer directly (no GitHub artifact or release)
+        env:
+          TRANSFER_URL: ${{ inputs.destination }}
+        run: |
+          set -euo pipefail
+          case "$TRANSFER_URL" in https://49123-*.e2b.app/upload/*) ;; *) echo 'Unexpected transfer host' >&2; exit 1;; esac
+          apk=zalith-plugin/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -A1 'zalithRendererPlugin'
+          unzip -l "$apk" | grep 'lib/.*libproton_renderer.so'
+          sha256sum "$apk"
+          curl --fail --silent --show-error --max-time 120 -X POST --data-binary "@$apk" "$TRANSFER_URL"
