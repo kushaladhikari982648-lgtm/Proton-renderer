@@ -181,6 +181,38 @@ display lists, lighting, fog or alpha-test emulation, and no EGL lifecycle. The
 matrix stacks also still duplicate those inside `immediate::Recorder`; folding the
 legacy ABI onto `FixedState` so there is one source of truth is the next step.
 
+## Desktop entry points and plan upload (`proton-compat::state_entry`)
+
+With `--features experimental-fixed-state`, the crate implements the desktop
+fixed-function entry points that write into `FixedState`:
+
+`glMatrixMode`, `glPushMatrix`, `glPopMatrix`, `glLoadIdentity`, `glLoadMatrixf/d`,
+`glMultMatrixf/d`, `glTranslatef/d`, `glRotatef/d`, `glScalef/d`, `glOrtho`,
+`glFrustum`, `glColor3f/4f`, `glNormal3f`, `glTexCoord2f/4f`,
+`glMultiTexCoord4f`, plus two host helpers:
+
+- `proton_state_active_texture(unit)` — selects the texture unit (and therefore
+  the texture matrix stack). `glActiveTexture` itself is already a forwarded
+  GLES symbol in this crate and cannot be redefined, so hosts call this too.
+- `proton_state_reset()` — restore default state when the current context changes.
+  State is thread-local, which matches GL's threading rule but does not follow a
+  context that migrates between threads.
+
+`proton_state_flush(program)` derives the plan from the current state, uploads
+every `proton_*` uniform (including the `mat4[8]` texture matrix array) and the
+constant attributes through the crate's GLES forwarders, caches locations per
+program, and returns the number of uniforms uploaded. A singular modelview raises
+`GL_INVALID_OPERATION` so the undefined normals are visible in a trace instead of
+silent.
+
+This feature defines the same symbols as `experimental-legacy-ffi`; the crate
+refuses to build with both enabled.
+
+**Still missing before this draws anything:** a draw path (nothing calls
+`proton_state_flush` automatically), client arrays (`glVertexPointer` and friends),
+display lists, lighting/fog/alpha-test emulation, per-context rather than
+thread-local state, and scene capture from those draws.
+
 ## Compatibility and performance development
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
