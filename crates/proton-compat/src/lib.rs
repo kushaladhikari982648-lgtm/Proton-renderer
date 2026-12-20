@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 
 pub mod glsl;
 pub mod fixed_state;
+pub mod state_glue;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
