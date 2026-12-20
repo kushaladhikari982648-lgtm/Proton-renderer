@@ -139,10 +139,14 @@ still missing, so the blocker stands.
    the desktop entry points (`glMatrixMode`, `glTranslate*`, `glColor*`, …) drive
    that state, and `proton_state_flush(program)` uploads the plan through the
    crate's GLES forwarders with a per-program location cache.
-   **Still missing:** a draw path that flushes automatically, client arrays,
-   display lists, lighting/fog/alpha-test emulation, per-context rather than
-   thread-local state, a GLES 2 fallback, and folding `immediate::Recorder`'s
-   parallel matrix stacks onto `FixedState`.
+   A draw path now flushes that state automatically: `glUseProgram` tracks the
+   bound program and `glDrawArrays`/`glDrawElements` flush the plan before
+   forwarding, with `proton_state_draws()`/`proton_state_flushes()` counters for
+   device logs. Flushing stays opt-in so the library changes nothing by default.
+   **Still missing:** per-vertex attribute data (client arrays), display lists,
+   lighting/fog/alpha-test emulation, per-context rather than thread-local state,
+   a GLES 2 fallback, and folding `immediate::Recorder`'s parallel matrix stacks
+   onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.

@@ -213,6 +213,39 @@ refuses to build with both enabled.
 display lists, lighting/fog/alpha-test emulation, per-context rather than
 thread-local state, and scene capture from those draws.
 
+## Draw-path interception (`proton-compat::draw_path`)
+
+The shim now has a draw path. `glUseProgram` records the bound program, and
+`glDrawArrays`/`glDrawElements` count the draw and flush the fixed-function plan
+to that program before forwarding to GLES. The flush reuses the same
+`state_glue::upload_plan` machinery, with a per-program location cache, so the
+steady-state cost is a handful of cached location lookups and the uniform uploads
+that actually exist in the program.
+
+Flushing is **opt-in**: it runs only when the crate is built with
+`experimental-fixed-state` or the host sets `PROTON_STATE_FLUSH=1`. With it off,
+the interceptors only count draws and forward exactly as before, so installing
+this build cannot change rendering on its own. Two exported counters make the
+path observable in a device log:
+
+- `proton_state_draws()` — intercepted draws on this thread,
+- `proton_state_flushes()` — state flushes performed.
+
+Draws with no program bound (the fixed-function pipeline) are counted but not
+flushed, since there is nothing to upload to. Only the non-instanced draw entry
+points are intercepted; the instanced variants are generated forwarders.
+
+The thread-local state now lives in `fixed_state`, so the entry points and the
+draw path share one source of truth, and the GL sink lives in `state_glue`, so
+flushing works without the entry-point feature.
+
+**Still missing:** per-vertex data. `proton_Vertex` is reported as `PerVertex` and
+nothing supplies it yet — client arrays (`glVertexPointer`, `glDrawArrays` with
+pointer state), display lists, lighting/fog/alpha-test emulation, per-context
+rather than thread-local state, and enabling translation in the shipped APK. So a
+draw now flushes correct state into correct uniforms, but the geometry path is
+still the host's own vertex data.
+
 ## Compatibility and performance development
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
