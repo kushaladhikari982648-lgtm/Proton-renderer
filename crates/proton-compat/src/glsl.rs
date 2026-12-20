@@ -99,6 +99,10 @@ pub struct Translation {
     pub stage: Stage,
     pub compat: Compat,
     pub notes: Vec<&'static str>,
+    /// Compatibility uniform names the translated source declares, in order.
+    pub uniforms: Vec<&'static str>,
+    /// Compatibility attribute names the translated source declares, in order.
+    pub attributes: Vec<&'static str>,
 }
 
 const NOTE_EXTENSION: &str = "extension_directive_removed";
@@ -129,16 +133,19 @@ pub fn translate(source: &[u8], stage: Stage) -> Result<Translation, Error> {
             stage,
             compat: Compat::default(),
             notes,
+            uniforms: Vec::new(),
+            attributes: Vec::new(),
         });
     }
 
     let mut compat = Compat::default();
     let body = rewrite(&header.body, stage, &mut compat)?;
 
+    let (declarations, uniforms, attributes) = compat_block(stage, &compat);
     let mut out = String::with_capacity(body.len() + 768);
     out.push_str("#version 300 es\n");
     out.push_str(&precision_block(stage));
-    out.push_str(&compat_block(stage, &compat));
+    out.push_str(&declarations);
     out.push_str(&body);
 
     Ok(Translation {
@@ -146,6 +153,8 @@ pub fn translate(source: &[u8], stage: Stage) -> Result<Translation, Error> {
         stage,
         compat,
         notes: header.notes,
+        uniforms,
+        attributes,
     })
 }
 
@@ -449,31 +458,47 @@ fn precision_block(stage: Stage) -> String {
     out
 }
 
-fn compat_block(stage: Stage, compat: &Compat) -> String {
+/// Compatibility declarations for a stage, plus the names they introduced so a
+/// host can bind exactly those uniforms and attributes.
+fn compat_block(stage: Stage, compat: &Compat) -> (String, Vec<&'static str>, Vec<&'static str>) {
     let mut out = String::new();
+    let mut uniforms: Vec<&'static str> = Vec::new();
+    let mut attributes: Vec<&'static str> = Vec::new();
     if !compat.needs_fixed_function_state() && !compat.frag_color && !compat.ftransform {
-        return out;
+        return (out, uniforms, attributes);
     }
 
     match stage {
         Stage::Vertex => {
             if compat.matrices {
-                out.push_str("uniform mat4 proton_ModelViewMatrix;\n");
-                out.push_str("uniform mat4 proton_ProjectionMatrix;\n");
-                out.push_str("uniform mat4 proton_ModelViewProjectionMatrix;\n");
+                for name in [
+                    "proton_ModelViewMatrix",
+                    "proton_ProjectionMatrix",
+                    "proton_ModelViewProjectionMatrix",
+                ] {
+                    out.push_str("uniform mat4 ");
+                    out.push_str(name);
+                    out.push_str(";\n");
+                    uniforms.push(name);
+                }
                 out.push_str("uniform mat3 proton_NormalMatrix;\n");
+                uniforms.push("proton_NormalMatrix");
                 out.push_str("uniform mat4 proton_TextureMatrix[8];\n");
+                uniforms.push("proton_TextureMatrix");
             }
             if compat.attributes {
                 out.push_str("in vec4 proton_Vertex;\n");
+                attributes.push("proton_Vertex");
                 out.push_str("in vec3 proton_Normal;\n");
+                attributes.push("proton_Normal");
                 out.push_str("in vec4 proton_ColorIn;\n");
+                attributes.push("proton_ColorIn");
                 let mut unit = 0;
                 while unit < MULTI_TEX_COORDS.len() {
                     out.push_str("in vec4 ");
                     out.push_str(MULTI_TEX_COORDS[unit]);
-                    out.push(';');
-                    out.push('\n');
+                    out.push_str(";\n");
+                    attributes.push(MULTI_TEX_COORDS[unit]);
                     unit += 1;
                 }
             }
@@ -492,8 +517,11 @@ fn compat_block(stage: Stage, compat: &Compat) -> String {
         Stage::Fragment => {
             if compat.matrices {
                 out.push_str("uniform mat4 proton_ModelViewMatrix;\n");
+                uniforms.push("proton_ModelViewMatrix");
                 out.push_str("uniform mat3 proton_NormalMatrix;\n");
+                uniforms.push("proton_NormalMatrix");
                 out.push_str("uniform mat4 proton_TextureMatrix[8];\n");
+                uniforms.push("proton_TextureMatrix");
             }
             if compat.varyings {
                 out.push_str("in vec4 proton_Color;\n");
@@ -506,7 +534,7 @@ fn compat_block(stage: Stage, compat: &Compat) -> String {
             }
         }
     }
-    out
+    (out, uniforms, attributes)
 }
 
 #[cfg(test)]
@@ -656,6 +684,22 @@ mod tests {
         assert!(fs.source.contains("texture(uAtlas, vUv)"));
         assert!(!fs.source.contains("gl_TexCoord"));
         assert!(fs.source.contains("texture(uLightMap, proton_TexCoord[0].st)"));
+        // Declarations are reported so the host can bind them.
+        assert_eq!(
+            vs.uniforms,
+            [
+                "proton_ModelViewMatrix",
+                "proton_ProjectionMatrix",
+                "proton_ModelViewProjectionMatrix",
+                "proton_NormalMatrix",
+                "proton_TextureMatrix",
+            ]
+        );
+        assert_eq!(vs.attributes.len(), 11, "vertex, normal, colour and 8 texcoords");
+        assert_eq!(vs.attributes[3], "proton_MultiTexCoord0");
+        assert!(fs.uniforms.is_empty(), "fragment stage declared no matrices");
+        assert!(fs.attributes.is_empty());
+
         // User uniforms and structs are untouched.
         assert!(fs.source.contains("uniform sampler2D uAtlas;"));
         assert!(fs.source.contains("vec4 shade(vec3 normal)"));

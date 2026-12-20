@@ -70,6 +70,14 @@ jobs:
                 echo "::notice::${line}"
               done
 
+      - name: State pipeline plan (matrices derived from stack)
+        run: |
+          cargo run -q -p proton-compat --example glsl_dump -- state 2>&1 \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
+
       - name: Translated fragment shader (medium, fog + 2 samplers + discard)
         run: |
           cargo run -q -p proton-compat --example glsl_dump -- fragment 2>&1 \
