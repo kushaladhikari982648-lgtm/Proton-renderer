@@ -31,6 +31,8 @@ pub mod state_entry;
 pub mod list_entry;
 #[cfg(feature = "experimental-fixed-state")]
 pub mod pipeline_entry;
+#[cfg(feature = "experimental-fixed-state")]
+pub mod state_report;
 
 #[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
 compile_error!(
@@ -122,7 +124,17 @@ fn dispatch(name: &'static [u8], entry: &OnceLock<usize>) -> usize {
 /// GLES provider as the active EGL context.
 #[no_mangle]
 pub unsafe extern "C" fn proton_renderer_set_resolver(resolver: Option<Resolver>) -> i32 {
-    match resolver { Some(r) if BACKEND.set(Backend::Custom(r)).is_ok() => 1, _ => 0 }
+    let installed = matches!(resolver, Some(r) if BACKEND.set(Backend::Custom(r)).is_ok());
+    #[cfg(feature = "experimental-fixed-state")]
+    {
+        if installed {
+            // One line when the renderer takes over: a device log should say
+            // which layer is active and what it starts from, without the host
+            // having to call anything.
+            eprintln!("proton: resolver installed {}", crate::state_report::report());
+        }
+    }
+    i32::from(installed)
 }
 
 /// ABI version of this experimental bridge. This does not mean Minecraft or

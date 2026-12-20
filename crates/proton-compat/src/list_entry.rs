@@ -72,9 +72,11 @@ thread_local! {
 
 fn uncaptured() -> u64 { UNCAPTURED.with(Cell::get) }
 fn add_uncaptured() { UNCAPTURED.with(|cell| cell.set(cell.get() + 1)); }
-fn partial_lists() -> u64 { PARTIAL_LISTS.with(Cell::get) }
+/// Lists compiled while commands the recorder could not store were issued.
+pub fn partial_lists() -> u64 { PARTIAL_LISTS.with(Cell::get) }
 fn add_partial_list() { PARTIAL_LISTS.with(|cell| cell.set(cell.get() + 1)); }
-fn unsupported_draws() -> u64 { UNSUPPORTED_DRAWS.with(Cell::get) }
+/// `glBegin`/`glEnd` batches replayed without a submission path.
+pub fn unsupported_draws() -> u64 { UNSUPPORTED_DRAWS.with(Cell::get) }
 fn add_unsupported_draw() { UNSUPPORTED_DRAWS.with(|cell| cell.set(cell.get() + 1)); }
 
 /// Run `apply` against this thread's display lists.

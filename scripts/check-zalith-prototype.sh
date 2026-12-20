@@ -44,7 +44,11 @@ for abi in arm64-v8a armeabi-v7a; do
   unzip -p "$apk" "lib/$abi/libproton_renderer.so" > "$tmp/$abi.so"
   [[ -s "$tmp/$abi.so" ]] || { echo "Missing native library for $abi" >&2; exit 1; }
   "$readelf" -Ws "$tmp/$abi.so" > "$tmp/$abi.symbols"
-  for symbol in glClear glClearDepth glDepthRange glXGetProcAddress glXGetProcAddressARB glGetString glGetError glGetStringi glMapBufferRange glBindVertexArray glDispatchCompute glDebugMessageCallback proton_renderer_abi_version; do
+  # GLES forwarding plus the fixed-function pipeline. The pipeline symbols are
+  # what proves the feature was actually compiled into this APK.
+  for symbol in glClear glClearDepth glDepthRange glXGetProcAddress glXGetProcAddressARB glGetString glGetError glGetStringi glMapBufferRange glBindVertexArray glDispatchCompute glDebugMessageCallback proton_renderer_abi_version \
+    glMatrixMode glTranslatef glColor4f glEnableClientState glVertexPointer glNewList glCallList glGenLists glLightfv glMaterialfv glAlphaFunc glFogf \
+    proton_state_flush proton_state_report proton_state_dump proton_state_set_enabled proton_fixed_shader_vertex proton_fixed_shader_fragment; do
     grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "$tmp/$abi.symbols" || { echo "$abi missing $symbol" >&2; exit 1; }
   done
   echo "$abi: native library and basic exports present"

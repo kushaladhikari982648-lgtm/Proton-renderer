@@ -15,7 +15,12 @@ done
 if ! cargo ndk --version >/dev/null 2>&1; then echo 'Missing cargo-ndk; see zalith-plugin/README.md' >&2; exit 1; fi
 if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]]; then echo 'Set ANDROID_HOME to the Android SDK.' >&2; exit 1; fi
 
-cargo ndk -t arm64-v8a -t armeabi-v7a -o zalith-plugin/app/src/main/jniLibs build -p proton-compat --release
+# The shipped library now carries the fixed-function pipeline: state upload,
+# client-array binding, display lists and fixed-function shading are compiled in
+# and active by default. `proton_state_set_enabled(0)` turns them off at run time
+# without rebuilding.
+cargo ndk -t arm64-v8a -t armeabi-v7a -o zalith-plugin/app/src/main/jniLibs build \
+  -p proton-compat --release --features experimental-fixed-state
 gradle -p zalith-plugin --no-daemon :app:assembleDebug "-PprotonDiscoverable=$discoverable"
 ./scripts/check-zalith-prototype.sh "$discoverable"
 

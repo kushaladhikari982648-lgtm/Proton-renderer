@@ -17,7 +17,7 @@
 //! lists cannot store these commands yet, so each one marks a list being
 //! compiled as partial rather than letting it look complete.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_char;
 
 use crate::alpha_test::{AlphaTest, AlphaFunc};
@@ -51,6 +51,37 @@ const GL_SMOOTH: u32 = 0x1D01;
 const GL_ALPHA_TEST_FUNC: u32 = 0x0BC1;
 const GL_ALPHA_TEST_REF: u32 = 0x0BC2;
 
+const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_NORMALIZE: u32 = 0x0BA1;
+const GL_AUTO_NORMAL: u32 = 0x0D80;
+const GL_POLYGON_STIPPLE: u32 = 0x0B42;
+const GL_RESCALE_NORMAL: u32 = 0x803A;
+const GL_COLOR_SUM: u32 = 0x8458;
+const GL_TEXTURE_GEN_S: u32 = 0x0C60;
+const GL_TEXTURE_GEN_T: u32 = 0x0C61;
+const GL_TEXTURE_GEN_R: u32 = 0x0C62;
+const GL_TEXTURE_GEN_Q: u32 = 0x0C63;
+
+/// Desktop capabilities with no GLES equivalent that are pointless enough to
+/// accept and ignore: GLES always samples texture unit 0, and the rest have no
+/// counterpart at all.
+///
+/// Raising `GL_INVALID_ENUM` for these is what a plain forwarder does, and it
+/// pollutes the application's error queue. The count of them is reported so the
+/// decision stays visible instead of silent.
+const IGNORED_CAPABILITIES: [u32; 10] = [
+    GL_TEXTURE_2D,
+    GL_NORMALIZE,
+    GL_AUTO_NORMAL,
+    GL_POLYGON_STIPPLE,
+    GL_RESCALE_NORMAL,
+    GL_COLOR_SUM,
+    GL_TEXTURE_GEN_S,
+    GL_TEXTURE_GEN_T,
+    GL_TEXTURE_GEN_R,
+    GL_TEXTURE_GEN_Q,
+];
+
 /// Fixed-function lighting, fog and alpha-test state for one thread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PipelineState {
@@ -67,6 +98,13 @@ impl PipelineState {
 
 thread_local! {
     static PIPELINE: RefCell<PipelineState> = RefCell::new(PipelineState::new());
+    /// Desktop-only capabilities accepted and ignored on this thread.
+    static IGNORED: Cell<u64> = Cell::new(0);
+}
+
+/// How many desktop-only capabilities have been accepted and ignored.
+pub fn ignored_capabilities() -> u32 {
+    IGNORED.with(Cell::get) as u32
 }
 
 /// Run `apply` against this thread's pipeline state.
@@ -82,6 +120,7 @@ pub fn snapshot() -> PipelineState {
 /// Reset to the GL defaults, as when the current context changes.
 pub fn reset() {
     PIPELINE.with(|state| *state.borrow_mut() = PipelineState::new());
+    IGNORED.with(|cell| cell.set(0));
 }
 
 fn report(error: LightingError) {
@@ -123,7 +162,14 @@ pub fn set_capability(capability: u32, enabled: bool) -> bool {
                 report(error);
             }
         }),
-        _ => return false,
+        _ => {
+            if IGNORED_CAPABILITIES.contains(&capability) {
+                IGNORED.with(|cell| cell.set(cell.get() + 1));
+                note_list();
+                return true;
+            }
+            return false;
+        }
     }
     note_list();
     true
@@ -134,7 +180,7 @@ pub fn owns_capability(capability: u32) -> bool {
     matches!(
         capability,
         GL_LIGHTING | GL_FOG | GL_ALPHA_TEST | GL_COLOR_MATERIAL | 0x4000..=0x4007
-    )
+    ) || IGNORED_CAPABILITIES.contains(&capability)
 }
 
 fn values4(params: *const f32) -> Option<[f32; 4]> {
@@ -532,6 +578,15 @@ mod tests {
         // Capabilities GLES implements must still reach the driver.
         assert!(!set_capability(0x0BE2 /* GL_BLEND */, true));
         assert!(!set_capability(0x0B71 /* GL_DEPTH_TEST */, true));
+
+        // Desktop-only capabilities are accepted and counted, so the
+        // application's error queue stays clean and the decision stays visible.
+        assert_eq!(ignored_capabilities(), 0);
+        assert!(set_capability(GL_TEXTURE_2D, true));
+        assert!(set_capability(GL_NORMALIZE, true));
+        assert_eq!(ignored_capabilities(), 2);
+        assert!(owns_capability(GL_TEXTURE_2D));
+        assert!(!owns_capability(GL_TEXTURE_1D));
 
         assert!(set_capability(GL_LIGHT0 + 1, false));
         assert_eq!(proton_state_lights(), 1);
