@@ -687,12 +687,17 @@ mod tests {
 
         assert!(report.constants_set.contains(&"proton_ColorIn"));
         assert!(report.constants_set.contains(&"proton_Normal"));
-        // A constant attribute must not leave an array enabled from an earlier draw.
-        let color_index = 2;
-        assert_eq!(binder.calls[0], Call::Disable(color_index));
+        // Attributes are visited vertex, normal, colour, then texcoords; a
+        // constant must never leave an array enabled from an earlier draw.
+        assert_eq!(binder.calls[0], Call::Disable(1), "normal array cleared first");
         assert_eq!(
             binder.calls[1],
-            Call::Constant { index: color_index, values: [0.5, 0.25, 1.0, 1.0] }
+            Call::Constant { index: 1, values: [0.0, 1.0, 0.0, 1.0] }
+        );
+        assert_eq!(binder.calls[2], Call::Disable(2));
+        assert_eq!(
+            binder.calls[3],
+            Call::Constant { index: 2, values: [0.5, 0.25, 1.0, 1.0] }
         );
     }
 
