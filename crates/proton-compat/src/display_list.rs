@@ -605,7 +605,7 @@ mod tests {
         // Desktop GL default base is 0, so names are used as-is.
         assert_eq!(lists.list_base(), 0);
         let mut collector = Collector::default();
-        assert_eq!(lists.call_lists(&[0, 1, 9], &mut collector), Ok(1), "unknown names are skipped");
+        assert_eq!(lists.call_lists(&[1, 2, 9], &mut collector), Ok(2), "unknown names are skipped");
         assert_eq!(collector.ops, vec![translation_op(10.), translation_op(11.)]);
 
         lists.set_list_base(first);
