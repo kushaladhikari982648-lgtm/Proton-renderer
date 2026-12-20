@@ -5,9 +5,13 @@ name: Zalith renderer plugin APK (downloadable)
 # be checked on a real device.
 #
 # This APK is an ENGINEERING TEST. `proton-compat` forwards the GLES core ABI to
-# the system driver; it does not implement desktop OpenGL 1.1 fixed function,
-# EGL creation, or GLSL translation. Minecraft 1.12.2 therefore still fails at
-# its GL11 capability check. See zalith-plugin/README.md for the exact gap.
+# the system driver and, with `experimental-fixed-state` compiled in (which this
+# build does), also emulates the desktop GL 1.1 fixed-function pipeline: state
+# upload, client arrays, display lists, lighting/fog/alpha test and GLSL
+# translation. It does not create EGL contexts or pixel formats itself.
+# Minecraft 1.12.2 still fails at its GL11 capability check, so this is not yet a
+# renderer you can play on. See zalith-plugin/README.md for the exact gap and for
+# how to read the diagnostics the APK now emits.
 
 on:
   push:

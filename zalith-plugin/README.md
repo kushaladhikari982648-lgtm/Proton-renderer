@@ -246,6 +246,65 @@ rather than thread-local state, and enabling translation in the shipped APK. So 
 draw now flushes correct state into correct uniforms, but the geometry path is
 still the host's own vertex data.
 
+## What this APK contains, and how to test it on a device
+
+The nightly pre-release is built with `--features experimental-fixed-state`, so
+the fixed-function pipeline is **compiled in and active**:
+
+- state tracking and uniform upload (`glMatrixMode`, `glTranslate*`, `glColor*`, …),
+- client arrays bound to the program's `proton_*` attributes on each draw,
+- display lists (`glGenLists`, `glNewList`, `glCallList`, `glCallLists`, …),
+- lighting, fog and the alpha test, plus the fixed-function shader generator,
+- GLSL translation of the application's own shaders.
+
+`scripts/check-zalith-prototype.sh` verifies those symbols are exported in both
+ABIs, so a suspicion that "the feature was not actually compiled in" is checkable
+from the APK itself.
+
+### Reading the log
+
+The library prints one line when the host installs its resolver:
+
+```
+proton: resolver installed proton: draws=0 flushes=0 arrays=0 program=0 lists=0 ...
+```
+
+and a host can ask for the same line at any time:
+
+- `proton_state_dump()` — prints it to stderr, which Android files under the
+  `System.err` tag;
+- `proton_state_report(buffer, size)` — copies it into a buffer, returning the
+  byte count or -1 when it does not fit;
+- `proton_state_set_enabled(0|1)` — turns the whole pipeline off or on at run
+  time and returns the previous value, so a misbehaving path can be switched off
+  without rebuilding.
+
+```sh
+adb logcat -c
+adb logcat -s System.err | grep 'proton:'
+```
+
+Field meanings: `draws`/`flushes`/`arrays` are draw calls seen, state uploads and
+client-array binds; `program` is the bound program; `lists`/`list_calls`/
+`list_ops` are compiled lists, executions and replayed operations;
+`list_partial` counts lists compiled while commands the recorder could not store
+were issued; `list_unsupported` counts `glBegin` batches replayed with no
+submission path; `lights`/`lighting`/`fog`/`alpha_test` show the shading state;
+`ignored_caps` counts desktop-only capabilities (for example `GL_TEXTURE_2D`)
+that were accepted instead of being forwarded as `GL_INVALID_ENUM`.
+
+A healthy capture for a real frame has non-zero `draws` and `flushes`, and
+`list_partial=0 list_unsupported=0`. Anything else is the signal to look at
+**what is still missing** below, not a rendering bug to chase.
+
+### Still expected to fail
+
+Minecraft 1.12.2 fails its `GL11` capability check before it draws anything, and
+this build does not change that: there is no EGL context management, no
+immediate-mode batch uploader (so `glBegin` blocks inside display lists compile
+but do not render), no spot lights/attenuation or multi-texture, and nothing here
+has been run on a GPU or a device yet.
+
 ## Fixed-function shading: lighting, fog, alpha test (`proton-compat::lighting`, `fog`, `alpha_test`, `fixed_shader`, `pipeline_entry`)
 
 Program 0 is the desktop fixed-function pipeline: transform, per-vertex

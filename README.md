@@ -158,7 +158,10 @@ still missing, so the blocker stands.
    GLSL ES 3.00 vertex/fragment pair for program 0 (transform, lighting, one
    texture unit with `q` division, fog, `discard`-based alpha test). A host pulls
    that source out with `proton_fixed_shader_vertex`/`_fragment` and links it
-   itself. **Still missing:** an immediate-mode batch uploader (so `glBegin`
+   itself. The shipped nightly APK now compiles that pipeline **in and active**,
+   prints a `proton:` diagnostics line with a runtime on/off switch, and the
+   packaging check asserts the pipeline symbols are exported in both ABIs.
+   **Still missing:** an immediate-mode batch uploader (so `glBegin`
    blocks inside lists render), packing client arrays into buffers for drivers
    that refuse client memory, spot lights/attenuation and multi-texture,
    per-context rather than thread-local state, a GLES 2 fallback, and folding
