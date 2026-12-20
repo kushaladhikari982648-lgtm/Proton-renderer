@@ -70,6 +70,14 @@ jobs:
                 echo "::notice::${line}"
               done
 
+      - name: Fixed-state pipeline unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib fixed_state:: 2>&1 | tee /tmp/state-tests.log
+          result=$(grep -E '^test result:' /tmp/state-tests.log | head -1)
+          echo "::notice::Fixed-state pipeline: $result"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/state-tests.log
+
       - name: State pipeline plan (matrices derived from stack)
         run: |
           cargo run -q -p proton-compat --example glsl_dump -- state 2>&1 \

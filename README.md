@@ -130,10 +130,15 @@ still missing, so the blocker stands.
    `gl_TexCoord[]`, `ftransform()`, …) rewritten to generated `proton_`
    declarations. It is unit tested, including a medium fog + two-sampler +
    lighting shader pair, and covered for link-time varying pairing between
-   stages. **Still missing:** the state those declarations expect — nothing feeds
-   the matrices, vertex attributes or texture coordinates from fixed-function
-   state yet — plus display lists, client arrays, lighting/fog/alpha-test
-   emulation and a GLES 2 fallback path.
+   stages.
+   The state side now exists too (`crates/proton-compat/src/fixed_state.rs`):
+   modelview/projection/per-unit-texture stacks, `glTranslate`-family
+   composition, derived MVP and inverse-transpose normal matrices, current
+   colour/normal/texcoords, and `draw_plan` producing the exact uniform and
+   attribute bindings for a translation. **Still missing:** uploading that plan
+   through `glUniform*`/`glVertexAttrib*`, program reflection, client arrays,
+   display lists, lighting/fog/alpha-test emulation, a GLES 2 fallback path, and
+   folding `immediate::Recorder`'s parallel matrix stacks onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.

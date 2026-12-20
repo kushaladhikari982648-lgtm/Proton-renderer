@@ -144,6 +144,43 @@ vertex/fragment pair with fog, two samplers, a normal-matrix style lighting help
 conditionals and `discard` — plus rejection cases, comment/member safety and stage
 mapping. They run under `cargo test -p proton-compat`.
 
+## Fixed-function state pipeline (`proton-compat::fixed_state`)
+
+A translated shader declares `proton_ModelViewProjectionMatrix`, `proton_Vertex`,
+`proton_TexCoord[]` and friends. `crates/proton-compat/src/fixed_state.rs` owns the
+desktop-GL state those declarations need and turns it into bindings:
+
+- **Matrix stacks** — modelview, projection and one texture stack per unit
+  (`glMatrixMode`, `glPushMatrix`/`glPopMatrix`, `glLoadIdentity`, `glLoadMatrix`,
+  `glMultMatrix`, `glTranslate`/`glRotate`/`glScale`, `glOrtho`/`glFrustum`), each
+  bounded at 32 entries and failing on overflow/underflow instead of corrupting.
+- **Derived matrices** — `modelview * projection` composition for
+  `proton_ModelViewProjectionMatrix`, and the inverse-transpose of the modelview
+  upper-left 3x3 for `proton_NormalMatrix`, laid out column-major as
+  `glUniformMatrix3fv` expects. A singular modelview (zero scale) reports
+  `normal_singular` and falls back to the identity rather than emitting NaN.
+- **Texture matrices** — one per unit, exposed as a `mat4[8]` array binding.
+- **Current attributes** — colour, secondary colour, normal and eight texture
+  coordinates, i.e. what `glColor*`, `glNormal*` and `glTexCoord*`/`glMultiTexCoord*`
+  set, exposed as the constant values for `proton_ColorIn`, `proton_Normal` and
+  `proton_MultiTexCoord0..7`, while `proton_Vertex` is marked `PerVertex`.
+- **Plans** — `plan_uniforms`, `plan_attributes` and `draw_plan` combine a
+  `glsl::Translation` (which now reports the names it declared) with the state to
+  produce exactly the bindings a draw needs.
+
+The values are checkable by hand. With an orthographic frustum of
+`(-8..8, -4.5..4.5)` and a modelview translated by `(2, 1, -10)`, the pipeline
+reports `clip(origin) = [0.2500, 0.2222, -0.8182, 1.0000]` and a projection matrix
+of `0.125`, `0.222`, `-0.020`, `-1.020` — the exact `2/16`, `2/9`, `-2/99`,
+`-101/99` values. That output is printed by the `glsl_dump` example and asserted
+in the unit tests.
+
+**Not done yet:** nothing uploads the plan. There is no `glUniform*`/
+`glVertexAttrib*` submission, no program/attribute reflection, no client arrays,
+display lists, lighting, fog or alpha-test emulation, and no EGL lifecycle. The
+matrix stacks also still duplicate those inside `immediate::Recorder`; folding the
+legacy ABI onto `FixedState` so there is one source of truth is the next step.
+
 ## Compatibility and performance development
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
