@@ -106,14 +106,28 @@ gaps and validating them on a real device; that work has not been done.
 
 ### Known blocker
 
-Minecraft 1.12.2 was reported to crash with `GL11 not supported` in
+Minecraft 1.12.2 crashed with `GL11 not supported` in
 `ContextCapabilities.initAllStubs` on a PowerVR GE8300 / Android 9 device using
-LWJGL 2.9.4, `LIBGL_ES=2` and `POJAV_RENDERER=opengles2`. The crash has **not**
-been reproduced or fixed by this project. The shipped library forwards the real
-GLES version string and implements very little desktop GL 1.1, so LWJGL's desktop
-capability detection and the missing fixed-function implementation are the likely
-causes. Reporting a working renderer requires closing this gap, not hiding it: do
-not spoof a desktop version or stub missing functions.
+LWJGL 2.9.4, `LIBGL_ES=2` and `POJAV_RENDERER=opengles2`, logged together with
+`Couldn't set pixel format`.
+
+**Diagnosed.** It is one event, not two. LWJGL's generated `ContextCapabilities`
+builds a single boolean AND-chain over all 229 function addresses of `GL11`
+(`src/templates/org/lwjgl/opengl/GL11.java`, LWJGL 2.9.4) and throws
+`GL11 not supported` if any one of them is zero; `Display.create` propagates it,
+and Minecraft logs `Couldn't set pixel format` around the same exception. The
+library answered 112 of the 229 names.
+
+**Addressed, not yet verified.** `crates/proton-compat/src/gl11_entry.rs` exports
+the missing 117: real conversions for the attribute widths desktop GL specifies
+(`glColor3b`, `glNormal3i`, `glVertex3i`, `glRect*`, …), honest answers for
+`glAreTexturesResident`/`glRenderMode`, and — for calls GLES cannot express at
+all (evaluators, selection/feedback, raster and pixel-transfer operations,
+stipple, texture generation, clip planes, 1D textures, attribute stacks) — an
+exported symbol that is **counted** (`gl11_ignored`) and logged once by name
+rather than faked. Whether that lets Minecraft past capability detection has not
+been observed on a device. Reporting a working renderer still requires closing
+the remaining gaps, not hiding them: do not spoof a desktop version string.
 
 The GLSL translator and the fixed-function state, client-array, display-list and
 shading pipelines that feed its compatibility uniforms and attributes now exist and

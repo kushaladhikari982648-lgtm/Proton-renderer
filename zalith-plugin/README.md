@@ -253,6 +253,74 @@ rather than thread-local state, and enabling translation in the shipped APK. So 
 draw now flushes correct state into correct uniforms, but the geometry path is
 still the host's own vertex data.
 
+## Why Minecraft said `GL11 not supported` (`proton-compat::gl11_entry`)
+
+The reported device failure was:
+
+```
+Couldn't set pixel format
+org.lwjgl.LWJGLException: GL11 not supported
+```
+
+Both lines are one event. `Display.create` throws, Minecraft logs the first line
+around it, and the cause is the second. In LWJGL 2.9.4 the generated
+`ContextCapabilities` builds one boolean AND-chain over **every** function address
+of `GL11` (`src/templates/org/lwjgl/opengl/GL11.java`, all 229 native names, none
+of them `@Optional`):
+
+```java
+if (!GL11_initNativeFunctionAddresses(forwardCompatible))
+    throw new LWJGLException("GL11 not supported");
+```
+
+and each term is `(glAccum = GLContext.getFunctionAddress("glAccum")) != 0 & …`.
+**One missing address fails the whole check**, no matter which function is
+missing and no matter what the context can actually do. The library answered 112
+of the 229 names, so the context was rejected before a single frame was drawn.
+
+`crates/proton-compat/src/gl11_entry.rs` adds the other 117, in three groups:
+
+- **Real conversions.** Desktop GL specifies several widths for the same state and
+  the pipeline took only one: `glColor3b/d`, `glColor4b/d`, `glNormal3b/d/i`,
+  `glTexCoord1d/2d/3d/4d`, `glVertex2i/3i/4i`, `glRectf/d/i`. These convert
+  exactly as the specification says (`byte / 127` clamped, doubles truncated to
+  float, `glRect*` as one `GL_QUADS` block of four corners) and call the same
+  entry point the float form does. They are unit tested against the same state the
+  float forms write.
+- **Answers this layer can give honestly.** `glAreTexturesResident` returns true —
+  nothing here is ever paged out. `glRenderMode` always reports `GL_RENDER`; there
+  is no selection or feedback mode to return to.
+- **Calls GLES cannot express.** Evaluators (`glMap*`, `glEval*`), selection,
+  feedback and picking names, raster position, `glBitmap`, `glDrawPixels`/
+  `glCopyPixels`, pixel transfer and zoom, polygon stipple, texture generation,
+  clip planes, 1D textures, and the attribute/client-attribute stacks. They are
+  exported so capability detection passes, then **counted**, never faked:
+
+  ```text
+  proton: ignored glRasterPos3f (no GLES equivalent)
+  ```
+
+  each name logged once, and `gl11_ignored=` in the diagnostics line, with
+  `proton_state_ignored_calls()` for a host that wants the number directly.
+
+That counter is the point of the split. The next device capture says which of the
+117 the application actually reaches, which is what deciding to implement one of
+them has to rest on.
+
+A test walks all 117 names and asserts `glXGetProcAddressARB` returns a non-null
+address for each, so a name cannot quietly fall out of the procedure table again,
+and `scripts/check-zalith-prototype.sh` checks a sample of them in both ABIs of
+the packaged APK.
+
+**What this does and does not settle.** It removes the *address-count* cause of
+`GL11 not supported`: LWJGL no longer finds a zero address while building its
+capability table. It does not prove Minecraft gets further — the layer still has
+no EGL context management, and the capability table it now succeeds in building
+describes a GLES context, not a desktop one. The next device log decides. A
+`glRasterPos*`/`glPushAttrib` heavy renderer will hit the counted no-ops above and
+should expect missing state or geometry there, not silence.
+
+
 ## What this APK contains, and how to test it on a device
 
 The nightly pre-release is built with `--features experimental-fixed-state`, so
@@ -265,6 +333,8 @@ the fixed-function pipeline is **compiled in and active**:
 - immediate mode: `glBegin`/`glEnd` with `glVertex*`, `glColor*` and `glTexCoord*`,
 - GLSL translation of the application's own shaders — implemented but **off by
   default** (`PROTON_EXPERIMENTAL_GLSL=1`); see the caveat in the GLSL section.
+- the whole desktop GL 1.1 entry set LWJGL asks for (229 names), including the
+  ones GLES cannot express, which are counted rather than faked — see below.
 
 `scripts/check-zalith-prototype.sh` verifies those symbols are exported in both
 ABIs, so a suspicion that "the feature was not actually compiled in" is checkable
@@ -349,7 +419,9 @@ submission path; `lights`/`lighting`/`fog`/`alpha_test` show the shading state;
 that were accepted instead of being forwarded as `GL_INVALID_ENUM`;
 `im_begins`/`im_batches`/`im_vertices`/`im_unsubmitted`/`im_uploaded` are
 immediate-mode begin/end blocks, completed batches, submitted vertices, batches
-nothing drew, and batches this layer drew itself.
+nothing drew, batches this layer drew itself, and `gl11_ignored` is the count of
+desktop GL 1.1 calls this layer accepted but cannot perform (each such name is
+also logged once).
 
 A healthy capture for a real frame has non-zero `draws` and `flushes`, and
 `list_partial=0 list_unsupported=0`. Anything else is the signal to look at
@@ -357,14 +429,15 @@ A healthy capture for a real frame has non-zero `draws` and `flushes`, and
 
 ### Still expected to fail
 
-Minecraft 1.12.2 fails its `GL11` capability check before it draws anything, and
-this build does not change that: there is no EGL context management, desktop GLSL
-translation is still off by default (see above), and nothing here has been run on
-a GPU or a device yet. Inside the pipeline, a `glBegin` block *inside a display
-list* compiles and replays its state but has no submission path, so its geometry
-does not render (`list_unsupported` counts it); immediate batches are unlit,
-single-texture-unit and non-indexed; and there are no spot lights, attenuation or
-multi-texture.
+The `GL11 not supported` failure this build targets was an address-count failure
+(see the section above), and the 117 missing addresses are now exported. Whether
+Minecraft 1.12.2 gets past `ContextCapabilities` is **unverified** — nothing here
+has been run on a GPU or a device yet. What is still missing regardless: no EGL
+context management, desktop GLSL translation off by default, ~100 exported
+desktop calls that GLES cannot express and are only counted, a `glBegin` block
+*inside a display list* that compiles and replays its state but is not submitted
+(`list_unsupported`), immediate batches that are unlit, single-texture-unit and
+non-indexed, and no spot lights, attenuation or multi-texture.
 
 ## Fixed-function shading: lighting, fog, alpha test (`proton-compat::lighting`, `fog`, `alpha_test`, `fixed_shader`, `pipeline_entry`)
 

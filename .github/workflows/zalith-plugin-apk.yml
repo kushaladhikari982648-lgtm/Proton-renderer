@@ -132,7 +132,7 @@ jobs:
       - name: Fixed-state feature suites (lists, pipeline, diagnostics)
         run: |
           set -o pipefail
-          for suite in list_entry:: pipeline_entry:: state_report:: immediate_entry::; do
+          for suite in list_entry:: pipeline_entry:: state_report:: immediate_entry:: gl11_entry::; do
             log="/tmp/ff-${suite%%::*}-tests.log"
             cargo test -p proton-compat --features experimental-fixed-state --lib "$suite" 2>&1 | tee "$log" || {
               ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' '^failures:' 'panicked at'
@@ -239,11 +239,19 @@ jobs:
             - `glBegin`/`glEnd` immediate mode, drawn through one reused streaming
               VBO with the pre-transformed shader variant,
             - a desktop-GLSL to ES 3.00 translator — implemented but **off unless
-              `PROTON_EXPERIMENTAL_GLSL=1`**.
+              `PROTON_EXPERIMENTAL_GLSL=1`**,
+            - **every desktop GL 1.1 name LWJGL 2.9.4 asks for** (229 of them). The
+              device failure `org.lwjgl.LWJGLException: GL11 not supported`
+              (logged with `Couldn't set pixel format`) was LWJGL's generated
+              `ContextCapabilities` AND-ing all 229 function addresses and
+              throwing if any one was zero; this build answers 117 addresses that
+              were missing. Calls GLES cannot express at all are exported,
+              counted (`gl11_ignored`) and logged once by name instead of faked.
 
             It does **not** create EGL contexts and does not link those shaders
-            itself: a host must do both. Minecraft 1.12.2 still fails its `GL11`
-            capability check and exits before drawing anything. A `glBegin` block
+            itself: a host must do both. Whether Minecraft 1.12.2 now gets past
+            `ContextCapabilities` is **unverified** — the address-count cause of
+            `GL11 not supported` is fixed, nothing more is claimed. A `glBegin` block
             inside a display list compiles and replays its state but is not
             submitted (`list_unsupported` counts it). Immediate-mode batches are
             unlit, single-texture-unit and non-indexed. There is no GLES 2 fallback
@@ -260,9 +268,11 @@ jobs:
             One `proton:` line reports `draws`, `flushes`, `arrays`, `program`,
             `lists`/`list_calls`/`list_ops`/`list_partial`/`list_unsupported`, the
             `im_*` immediate-mode counters, `lights`/`lighting`/`fog`/`alpha_test`
-            and `ignored_caps`. A healthy first capture has non-zero `draws` and
-            `flushes` with `list_partial=0`; anything else points at a missing
-            piece, not a rendering bug to chase. `proton_state_set_enabled(0)`
+            `ignored_caps` and `gl11_ignored` (desktop GL 1.1 calls this layer
+            accepted but cannot perform — each name is also logged once, e.g.
+            `proton: ignored glRasterPos3f (no GLES equivalent)`). A healthy first
+            capture has non-zero `draws` and `flushes` with `list_partial=0`;
+            anything else points at a missing piece, not a rendering bug to chase. `proton_state_set_enabled(0)`
             switches the whole pipeline off at run time, returning the previous
             value, so a misbehaving path needs no rebuild.
 

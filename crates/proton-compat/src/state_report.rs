@@ -24,15 +24,17 @@ use crate::draw_path;
 /// bound program, compiled display lists, list executions, list operations,
 /// partial lists, unsupported list draws, immediate-mode begins/batches/vertices/
 /// unsubmitted batches, batches this layer drew itself, enabled lights, whether lighting is on,
-/// the active fog mode, whether the alpha test can discard, and how many
-/// desktop-only capabilities were accepted and ignored.
+/// the active fog mode, whether the alpha test can discard, how many
+/// desktop-only capabilities were accepted and ignored, and how many calls went
+/// to exported desktop GL 1.1 functions GLES cannot express (each such name is
+/// also logged once; see [`crate::gl11_entry`]).
 pub fn report() -> String {
     let draws = draw_path::stats();
     let lists = crate::list_entry::stats();
     let pipeline = crate::pipeline_entry::snapshot();
     let immediate = crate::immediate_entry::stats();
     format!(
-        "proton: draws={} flushes={} arrays={} program={} lists={} list_calls={} list_ops={} list_partial={} list_unsupported={} im_begins={} im_batches={} im_vertices={} im_unsubmitted={} im_uploaded={} lights={} lighting={} fog=0x{:04X} alpha_test={} ignored_caps={} enabled={}",
+        "proton: draws={} flushes={} arrays={} program={} lists={} list_calls={} list_ops={} list_partial={} list_unsupported={} im_begins={} im_batches={} im_vertices={} im_unsubmitted={} im_uploaded={} lights={} lighting={} fog=0x{:04X} alpha_test={} ignored_caps={} gl11_ignored={} enabled={}",
         draws.draws,
         draws.flushes,
         draws.array_binds,
@@ -52,6 +54,7 @@ pub fn report() -> String {
         pipeline.fog.mode.to_gl(),
         u8::from(pipeline.alpha_test.active()),
         crate::pipeline_entry::ignored_capabilities(),
+        crate::gl11_entry::ignored_calls(),
         u8::from(draw_path::is_enabled()),
     )
 }
@@ -127,6 +130,7 @@ mod tests {
             draw_path::reset();
             crate::list_entry::reset();
             crate::pipeline_entry::reset();
+            crate::gl11_entry::reset();
             Self
         }
     }
@@ -137,6 +141,7 @@ mod tests {
             draw_path::set_enabled(false);
             crate::list_entry::reset();
             crate::pipeline_entry::reset();
+            crate::gl11_entry::reset();
         }
     }
 
@@ -164,6 +169,7 @@ mod tests {
             "fog=",
             "alpha_test=",
             "ignored_caps=",
+            "gl11_ignored=",
             "enabled=",
         ] {
             assert!(line.contains(key), "the report is missing {key}: {line}");

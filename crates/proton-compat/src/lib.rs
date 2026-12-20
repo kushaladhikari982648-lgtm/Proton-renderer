@@ -1,8 +1,12 @@
 //! Experimental GL ABI boundary for a future Zalith renderer plugin.
 //!
-//! This is **not** a desktop OpenGL implementation. GLES core calls are
-//! forwarded when provided by GLES; desktop GL, EGL, general GLSL translation,
-//! and Minecraft are unsupported. Do not install or advertise this library as a game renderer.
+//! This is **not** a desktop OpenGL implementation. GLES core calls are forwarded
+//! when provided by GLES. With `experimental-fixed-state` it also emulates a
+//! subset of desktop GL 1.1 (state, client arrays, display lists, lighting/fog/
+//! alpha test, immediate mode) and exports the full GL 1.1 *name* set LWJGL asks
+//! for, counting the calls GLES cannot express. It has no EGL implementation and
+//! has never been run on a GPU or a device; Minecraft is unsupported. Do not
+//! install or advertise this library as a game renderer.
 #![allow(non_snake_case)]
 
 use std::cell::Cell;
@@ -38,6 +42,11 @@ pub mod state_report;
 // symbols against a host-bound context, so only one of the two may exist.
 #[cfg(all(feature = "experimental-fixed-state", not(feature = "experimental-legacy-ffi")))]
 pub mod immediate_entry;
+// The remaining desktop GL 1.1 names LWJGL's `ContextCapabilities` insists on
+// before it will accept a context; see the module docs for why one missing
+// address is fatal.
+#[cfg(feature = "experimental-fixed-state")]
+pub mod gl11_entry;
 
 #[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
 compile_error!(
