@@ -47,8 +47,8 @@ for abi in arm64-v8a armeabi-v7a; do
   # GLES forwarding plus the fixed-function pipeline. The pipeline symbols are
   # what proves the feature was actually compiled into this APK.
   for symbol in glClear glClearDepth glDepthRange glXGetProcAddress glXGetProcAddressARB glGetString glGetError glGetStringi glMapBufferRange glBindVertexArray glDispatchCompute glDebugMessageCallback proton_renderer_abi_version \
-    glMatrixMode glTranslatef glColor4f glEnableClientState glVertexPointer glNewList glCallList glGenLists glLightfv glMaterialfv glAlphaFunc glFogf \
-    proton_state_flush proton_state_report proton_state_dump proton_state_set_enabled proton_fixed_shader_vertex proton_fixed_shader_fragment; do
+    glMatrixMode glTranslatef glColor4f glEnableClientState glVertexPointer glBegin glVertex3f glColor3f glEnd glNewList glCallList glGenLists glLightfv glMaterialfv glAlphaFunc glFogf \
+    proton_state_flush proton_state_report proton_state_dump proton_state_set_enabled proton_state_immediate_batches proton_immediate_set_submitter proton_fixed_shader_vertex proton_fixed_shader_fragment; do
     grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "$tmp/$abi.symbols" || { echo "$abi missing $symbol" >&2; exit 1; }
   done
   echo "$abi: native library and basic exports present"

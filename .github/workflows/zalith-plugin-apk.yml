@@ -132,7 +132,7 @@ jobs:
       - name: Fixed-state feature suites (lists, pipeline, diagnostics)
         run: |
           set -o pipefail
-          for suite in list_entry:: pipeline_entry:: state_report::; do
+          for suite in list_entry:: pipeline_entry:: state_report:: immediate_entry::; do
             log="/tmp/ff-${suite%%::*}-tests.log"
             cargo test -p proton-compat --features experimental-fixed-state --lib "$suite" 2>&1 | tee "$log" || {
               ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' '^failures:' 'panicked at'

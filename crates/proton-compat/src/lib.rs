@@ -33,6 +33,10 @@ pub mod list_entry;
 pub mod pipeline_entry;
 #[cfg(feature = "experimental-fixed-state")]
 pub mod state_report;
+// The immediate-mode entry points are host-free; `legacy_ffi` defines the same
+// symbols against a host-bound context, so only one of the two may exist.
+#[cfg(all(feature = "experimental-fixed-state", not(feature = "experimental-legacy-ffi")))]
+pub mod immediate_entry;
 
 #[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
 compile_error!(

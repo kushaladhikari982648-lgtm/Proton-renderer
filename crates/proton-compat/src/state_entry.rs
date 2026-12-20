@@ -264,6 +264,9 @@ pub extern "system" fn glColor3f(r: f32, g: f32, b: f32) {
     if crate::list_entry::record(ListOp::Color([r, g, b, 1.0])) {
         return;
     }
+    // `glBegin` blocks need the same current colour the state kept.
+    #[cfg(not(feature = "experimental-legacy-ffi"))]
+    crate::immediate_entry::set_color([r, g, b, 1.0]);
     with_state(|state| state.set_color([r, g, b, 1.0]));
 }
 
@@ -272,6 +275,8 @@ pub extern "system" fn glColor4f(r: f32, g: f32, b: f32, a: f32) {
     if crate::list_entry::record(ListOp::Color([r, g, b, a])) {
         return;
     }
+    #[cfg(not(feature = "experimental-legacy-ffi"))]
+    crate::immediate_entry::set_color([r, g, b, a]);
     with_state(|state| state.set_color([r, g, b, a]));
 }
 
@@ -288,6 +293,8 @@ pub extern "system" fn glTexCoord2f(s: f32, t: f32) {
     if crate::list_entry::record(ListOp::TexCoord([s as f64, t as f64, 0.0, 1.0])) {
         return;
     }
+    #[cfg(not(feature = "experimental-legacy-ffi"))]
+    crate::immediate_entry::set_tex_coord([s as f64, t as f64, 0.0, 1.0]);
     with_state(|state| {
         let unit = state.active_unit();
         let _ = state.set_tex_coord(unit, [s as f64, t as f64, 0.0, 1.0]);
@@ -299,6 +306,8 @@ pub extern "system" fn glTexCoord4f(s: f32, t: f32, r: f32, q: f32) {
     if crate::list_entry::record(ListOp::TexCoord([s as f64, t as f64, r as f64, q as f64])) {
         return;
     }
+    #[cfg(not(feature = "experimental-legacy-ffi"))]
+    crate::immediate_entry::set_tex_coord([s as f64, t as f64, r as f64, q as f64]);
     with_state(|state| {
         let unit = state.active_unit();
         let _ = state.set_tex_coord(unit, [s as f64, t as f64, r as f64, q as f64]);

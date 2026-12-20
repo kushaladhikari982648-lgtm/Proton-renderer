@@ -22,15 +22,17 @@ use crate::draw_path;
 ///
 /// Fields, in order: draw calls seen, state flushes, client-array binds, the
 /// bound program, compiled display lists, list executions, list operations,
-/// partial lists, unsupported list draws, enabled lights, whether lighting is on,
+/// partial lists, unsupported list draws, immediate-mode begins/batches/vertices/
+/// unsubmitted batches, enabled lights, whether lighting is on,
 /// the active fog mode, whether the alpha test can discard, and how many
 /// desktop-only capabilities were accepted and ignored.
 pub fn report() -> String {
     let draws = draw_path::stats();
     let lists = crate::list_entry::stats();
     let pipeline = crate::pipeline_entry::snapshot();
+    let immediate = crate::immediate_entry::stats();
     format!(
-        "proton: draws={} flushes={} arrays={} program={} lists={} list_calls={} list_ops={} list_partial={} list_unsupported={} lights={} lighting={} fog=0x{:04X} alpha_test={} ignored_caps={} enabled={}",
+        "proton: draws={} flushes={} arrays={} program={} lists={} list_calls={} list_ops={} list_partial={} list_unsupported={} im_begins={} im_batches={} im_vertices={} im_unsubmitted={} lights={} lighting={} fog=0x{:04X} alpha_test={} ignored_caps={} enabled={}",
         draws.draws,
         draws.flushes,
         draws.array_binds,
@@ -40,6 +42,10 @@ pub fn report() -> String {
         lists.ops,
         crate::list_entry::partial_lists(),
         crate::list_entry::unsupported_draws(),
+        immediate.begins,
+        immediate.batches,
+        immediate.vertices,
+        immediate.unsubmitted,
         pipeline.lighting.active_light_count(),
         u8::from(pipeline.lighting.enabled),
         pipeline.fog.mode.to_gl(),
@@ -147,6 +153,10 @@ mod tests {
             "list_ops=",
             "list_partial=",
             "list_unsupported=",
+            "im_begins=",
+            "im_batches=",
+            "im_vertices=",
+            "im_unsubmitted=",
             "lights=",
             "lighting=",
             "fog=",
