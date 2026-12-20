@@ -108,6 +108,10 @@ capability detection and the missing fixed-function implementation are the likel
 causes. Reporting a working renderer requires closing this gap, not hiding it: do
 not spoof a desktop version or stub missing functions.
 
+The GLSL translator below is one real piece of that gap; the fixed-function
+*state* pipeline that would feed its compatibility uniforms and attributes is
+still missing, so the blocker stands.
+
 ### Remaining work on the Rust side
 
 1. **Desktop GL 1.1 emulation:** reproduce the launch failure, capture EGL and GL
@@ -119,8 +123,17 @@ not spoof a desktop version or stub missing functions.
    state; make GL procedure resolution use the same provider as EGL.
 3. **GL state and resource safety:** resource lifetime, cleanup, error handling,
    multithreaded context ownership, and restoring state the renderer changes.
-4. **Desktop graphics and shaders:** implement the fixed-function features and
-   the shader dialects each target version needs, with a GLES 2 fallback.
+4. **Desktop graphics and shaders:** the GLSL side now has a translator
+   (`crates/proton-compat/src/glsl.rs`): `#version 100`–`150` to GLSL ES 3.00,
+   legacy qualifiers, the `texture2D` family, `gl_FragColor`, and the
+   fixed-function built-ins (`gl_ModelViewProjectionMatrix`, `gl_Vertex`,
+   `gl_TexCoord[]`, `ftransform()`, …) rewritten to generated `proton_`
+   declarations. It is unit tested, including a medium fog + two-sampler +
+   lighting shader pair, and covered for link-time varying pairing between
+   stages. **Still missing:** the state those declarations expect — nothing feeds
+   the matrices, vertex attributes or texture coordinates from fixed-function
+   state yet — plus display lists, client arrays, lighting/fog/alpha-test
+   emulation and a GLES 2 fallback path.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.
