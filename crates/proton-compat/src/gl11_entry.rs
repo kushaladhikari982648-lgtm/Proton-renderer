@@ -500,11 +500,11 @@ mod tests {
     fn the_proc_table_answers_every_required_name() {
         // This is the whole point of the module: LWJGL asks for all of them and
         // refuses the context if one address is zero.
+        // `shim_proc` takes the name without its terminator; stripping it is
+        // what `glXGetProcAddress` does before it looks the name up.
         let mut missing = Vec::new();
         for name in REQUIRED_NAMES {
-            let name = format!("{name}\0");
-            let address = crate::shim_proc(name.as_bytes());
-            if address.is_null() {
+            if crate::shim_proc(name.as_bytes()).is_null() {
                 missing.push(name);
             }
         }
