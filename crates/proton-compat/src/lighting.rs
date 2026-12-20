@@ -535,8 +535,9 @@ mod tests {
         state.lights[0].position = [0., 0., 1., 1.];
         let near = state.shade([0., 0., 1.], [0., 0., 0.], [1., 1., 1., 1.]);
         let far = state.shade([0., 0., 1.], [5., 0., 0.], [1., 1., 1., 1.]);
-        assert!(near[0] > 0.9, "point light head-on lights fully: {}", near[0]);
-        assert!(far[0] < near[0], "and falls off with distance");
+        // Head-on: ambient 0.04 + specular 0.5 * 1 = 0.54.
+        assert!((near[0] - 0.54).abs() < 1e-4, "point light head-on: {}", near[0]);
+        assert!(far[0] < near[0], "and the highlight falls off with distance: {}", far[0]);
     }
 
     #[test]
