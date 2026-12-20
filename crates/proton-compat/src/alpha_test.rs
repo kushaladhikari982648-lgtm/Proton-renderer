@@ -6,7 +6,7 @@
 //! changing `glAlphaFunc` does **not** need a relink. [`AlphaFunc::passes`] is the
 //! CPU reference for the same eight comparisons.
 
-use crate::state_glue::{UniformBinding, UniformValue};
+use crate::fixed_state::{UniformBinding, UniformValue};
 
 pub const GL_ALPHA_TEST: u32 = 0x0BC0;
 pub const GL_NEVER: u32 = 0x0200;

@@ -9,7 +9,7 @@
 //! selects linear, exponential or squared-exponential falloff. `GL_FOG_HINT` is
 //! accepted by the entry point and ignored, as it changes quality only.
 
-use crate::state_glue::{UniformBinding, UniformValue};
+use crate::fixed_state::{UniformBinding, UniformValue};
 
 pub const GL_FOG: u32 = 0x0B60;
 pub const GL_FOG_MODE: u32 = 0x0B65;

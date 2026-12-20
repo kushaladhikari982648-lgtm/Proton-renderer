@@ -20,7 +20,7 @@
 //!   the per-vertex colour for the selected material components.
 
 use crate::matrix::Matrix;
-use crate::state_glue::{UniformValue, UniformBinding};
+use crate::fixed_state::{UniformBinding, UniformValue};
 
 /// Desktop GL defines exactly eight fixed-function lights.
 pub const MAX_LIGHTS: usize = 8;
