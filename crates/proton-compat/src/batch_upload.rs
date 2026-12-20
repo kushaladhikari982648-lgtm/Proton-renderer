@@ -268,6 +268,17 @@ thread_local! {
 
 /// Attribute locations for `program`, queried once and cached per program.
 pub fn resolve_locations(program: u32) -> Vec<(Attribute, u32)> {
+    resolve_cached(program, |name| {
+        let Ok(name) = std::ffi::CString::new(name) else { return -1 };
+        // SAFETY: a context must be current for a query; a missing symbol
+        // returns a negative location rather than panicking.
+        unsafe { crate::glGetAttribLocation(program, name.as_ptr()) }
+    })
+}
+
+/// The cached lookup with an injectable query, so the cache and the
+/// missing-attribute handling are testable without a GL context.
+fn resolve_cached(program: u32, lookup: impl Fn(&str) -> i32) -> Vec<(Attribute, u32)> {
     if let Some((cached_program, cached)) = LOCATIONS.with(|slot| slot.borrow().clone()) {
         if cached_program == program {
             return cached;
@@ -275,10 +286,7 @@ pub fn resolve_locations(program: u32) -> Vec<(Attribute, u32)> {
     }
     let mut locations = Vec::with_capacity(Attribute::ALL.len());
     for attribute in Attribute::ALL {
-        let Ok(name) = std::ffi::CString::new(attribute.name()) else { continue };
-        // SAFETY: a context must be current for a query; a missing symbol
-        // returns a negative location rather than panicking.
-        let location = unsafe { crate::glGetAttribLocation(program, name.as_ptr()) };
+        let location = lookup(attribute.name());
         if location >= 0 {
             locations.push((attribute, location as u32));
         }
@@ -512,12 +520,34 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_is_per_program() {
+    fn locations_are_queried_once_per_program_and_missing_ones_are_skipped() {
         invalidate_locations();
-        // Without a context the queries fail and leave nothing cached; the point
-        // of the test is that an empty result is a valid, cacheable answer and
-        // that invalidation is explicit.
-        let _ = resolve_locations(7);
+        let queries = std::cell::Cell::new(0_usize);
+        let lookup = |name: &str| {
+            queries.set(queries.get() + 1);
+            match name {
+                "proton_Vertex" => 3,
+                "proton_ColorIn" => 7,
+                // A shader may not consume the texture coordinate at all.
+                _ => -1,
+            }
+        };
+        let first = resolve_cached(11, lookup);
+        assert_eq!(first, vec![(Attribute::Position, 3), (Attribute::Color, 7)]);
+        assert_eq!(queries.get(), 3, "every attribute is queried once");
+
+        // The second call for the same program is served from the cache.
+        let second = resolve_cached(11, |_| {
+            queries.set(queries.get() + 100);
+            9
+        });
+        assert_eq!(second, first);
+        assert_eq!(queries.get(), 3, "a cached program is not re-queried");
+
+        // A different program is queried again.
+        let other = resolve_cached(12, |_| 1);
+        assert_eq!(other.len(), 3);
+        assert_eq!(queries.get(), 6);
         invalidate_locations();
     }
 }
