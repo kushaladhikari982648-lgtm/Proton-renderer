@@ -94,26 +94,55 @@ zero/null fallback. Calling code must still check the real context version and
 extensions. Export tests do not prove the driver provides these functions or
 that desktop applications can run.
 
-## Experimental GLSL 1.50 smoke path
+## Desktop GLSL translation (`proton-compat::glsl`)
 
-A narrow source adaptation is available **only** when the hosting process sets
-`PROTON_EXPERIMENTAL_GLSL150=1`. It changes an initial `#version 150` directive
-to `#version 300 es`, adds default float/int precision, and preserves original
-line numbers. It accepts concatenated source strings with explicit or NUL-
-terminated lengths up to a total of 1 MiB. Inputs with additional preprocessor
-directives, leading comments, other versions/profiles, NULs or invalid UTF-8
-are forwarded unchanged. It is not a GLSL parser and does not translate desktop-
-only language features, macros, extensions, uniforms, or shader-pack behavior.
-The driver may reject even inputs accepted by this small rewrite. `glGetShaderSource`
-returns the rewritten source for adapted shaders, not the original. The feature
-requires a compatible GLES 3 context and is **not enabled in the plugin**.
+`crates/proton-compat/src/glsl.rs` translates desktop GLSL to `#version 300 es`.
+It is a token-level rewriter, not a compiler: the preprocessor is not evaluated,
+types are not checked, and the GLES driver still compiles the result and reports
+its own errors.
 
-To test this path with a locally available EGL/GLES provider, build the release
-library and run the existing `egl_smoke` example as described in the root
-README, setting `PROTON_GLES_SHIM` to the resulting shared library and also
-`PROTON_EXPERIMENTAL_GLSL150=1 PROTON_TEST_GLSL150=1`. The test submits a simple
-vertex and fragment shader split across input strings, compiles and links them,
-draws, and checks a pixel. This is not a Minecraft compatibility test.
+Supported:
+
+- `#version 100` through `#version 150` (including `core`/`compatibility`
+  profiles). `#version 300 es` passes through untouched; anything else is
+  rejected and the original source is submitted unchanged.
+- Precision-free source: the translator prepends stage-appropriate precision
+  statements (and sampler precision, which ES 3.00 requires).
+- `attribute` → `in` (vertex) and `varying` → `out` (vertex) / `in` (fragment).
+- The `texture2D` / `texture2DProj` / `texture2DLod` / `texture2DProjLod` /
+  `textureCube` / `textureCubeLod` / `shadow2D` family → `texture` /
+  `textureProj` / `textureLod` / `textureProjLod`.
+- `gl_FragColor` → a declared `out highp vec4`, so fragment shaders keep writing
+  their colour. `gl_FragData` is rejected rather than guessed at.
+- The fixed-function built-ins an older engine actually uses:
+  `gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0..7`, `gl_FrontColor`,
+  `gl_TexCoord[]`, `gl_FogFragCoord`, `gl_ModelViewMatrix`,
+  `gl_ProjectionMatrix`, `gl_ModelViewProjectionMatrix`, `gl_NormalMatrix`,
+  `gl_TextureMatrix[]` and `ftransform()`. Each becomes a `proton_`-prefixed
+  name with a generated declaration, because `gl_` names are reserved in GLSL ES.
+- `#extension` and `#pragma` lines are dropped; `#define`, `#if`/`#ifdef`,
+  `#line` and the rest of the preprocessor are preserved.
+- Comments, member access (`object.texture2D`), user identifiers, macros and
+  struct members are never rewritten.
+
+`Translation::compat` reports which compatibility inputs the shader depends on
+(`matrices`, `attributes`, `varyings`, `frag_color`, `ftransform`), so a host can
+bind exactly those.
+
+**What is not done yet:** the state that these declarations expect. Nothing feeds
+`proton_ModelViewProjectionMatrix`, `proton_Vertex` or `proton_TexCoord[]` from
+the fixed-function pipeline, and there is no EGL lifecycle, display-list, client
+array, lighting, fog or alpha-test emulation. A translated shader therefore
+compiles, but has no live matrix, vertex or texture-coordinate data behind it. The
+matrix stack and immediate-mode recorder exist as separate prototypes and are not
+connected to this path. Translation is opt-in via `PROTON_EXPERIMENTAL_GLSL=1`
+(the older `PROTON_EXPERIMENTAL_GLSL150=1` is still accepted) and is **not**
+enabled in the plugin APK.
+
+The unit tests in `glsl.rs` cover simple and medium shaders — a legacy 1.20
+vertex/fragment pair with fog, two samplers, a normal-matrix style lighting helper,
+conditionals and `discard` — plus rejection cases, comment/member safety and stage
+mapping. They run under `cargo test -p proton-compat`.
 
 ## Compatibility and performance development
 

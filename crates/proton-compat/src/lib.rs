@@ -6,10 +6,11 @@
 #![allow(non_snake_case)]
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
-mod shader;
+pub mod glsl;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
@@ -203,11 +204,50 @@ forward!(glDeleteBuffers(n: i32, buffers: *const u32));
 forward!(glBindBuffer(target: u32, buffer: u32));
 forward!(glBufferData(target: u32, size: isize, data: *const c_void, usage: u32));
 forward!(glBufferSubData(target: u32, offset: isize, size: isize, data: *const c_void));
-forward!(glCreateShader(kind: u32) -> u32, 0);
-/// Submit shader source. With `PROTON_EXPERIMENTAL_GLSL150=1`, a narrowly
-/// defined GLSL 1.50 subset is adapted to GLSL ES 3.00 before submission.
-/// All other inputs are passed through unchanged. This does not provide full
-/// desktop GLSL compatibility. The driver owns compilation and error reporting.
+/// Shader id -> pipeline stage, recorded at creation because `glShaderSource`
+/// receives only the id. Entries are dropped by `glDeleteShader`.
+fn shader_stages() -> &'static Mutex<HashMap<u32, glsl::Stage>> {
+    static STAGES: OnceLock<Mutex<HashMap<u32, glsl::Stage>>> = OnceLock::new();
+    STAGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_shader_stage(shader: u32, kind: u32) {
+    if shader == 0 { return; }
+    if let Some(stage) = glsl::Stage::from_gl(kind) {
+        if let Ok(mut map) = shader_stages().lock() { map.insert(shader, stage); }
+    }
+}
+
+fn shader_stage(shader: u32) -> Option<glsl::Stage> {
+    shader_stages().lock().ok().and_then(|map| map.get(&shader).copied())
+}
+
+/// Create a shader, recording its stage for source translation.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glCreateShader(kind: u32) -> u32 {
+    type Entry = unsafe extern "system" fn(u32) -> u32;
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = dispatch(b"glCreateShader\0", &ENTRY);
+    if address == 0 { record_error(); return 0; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    // SAFETY: the caller guarantees a current context.
+    let shader = unsafe { function(kind) };
+    remember_shader_stage(shader, kind);
+    shader
+}
+/// Submit shader source, translating desktop GLSL to GLSL ES 3.00 when
+/// `PROTON_EXPERIMENTAL_GLSL=1` (or the legacy `PROTON_EXPERIMENTAL_GLSL150=1`).
+///
+/// The translator covers `#version 100`-`150`, legacy qualifiers, the
+/// `texture2D` family, `gl_FragColor` and the fixed-function built-ins; see
+/// [`glsl`]. Sources outside that subset, unknown stages and untranslatable
+/// input are passed to the driver unchanged. This is source translation only:
+/// the compatibility uniforms and attributes it declares are not yet fed from
+/// fixed-function state, and it is not a general desktop GLSL implementation.
 ///
 /// # Safety
 /// A compatible GLES context must be current. Arrays and source strings must
@@ -221,19 +261,33 @@ pub unsafe extern "system" fn glShaderSource(shader: u32, count: i32, strings: *
     // SAFETY: the backend contract supplies the actual GLES function signature
     // and the selected shared library remains loaded throughout the process.
     let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
-    if std::env::var_os("PROTON_EXPERIMENTAL_GLSL150").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        // SAFETY: the caller supplies valid source arrays as required above.
-        if let Some(source) = unsafe { collect_shader_source(count, strings, lengths) }.and_then(|s| shader::translate_150(&s)) {
-            let size = source.len() as i32; // collection limit keeps this in range
-            let pointer = source.as_ptr().cast::<c_char>();
-            // SAFETY: the source, length and pointer remain valid during the
-            // call; GLES copies source before returning.
-            unsafe { function(shader, 1, &pointer, &size) };
-            return;
+    if translation_enabled() {
+        if let Some(stage) = shader_stage(shader) {
+            // SAFETY: the caller supplies valid source arrays as required above.
+            if let Some(source) = unsafe { collect_shader_source(count, strings, lengths) } {
+                if let Ok(translated) = glsl::translate(&source, stage) {
+                    let bytes = translated.source.into_bytes();
+                    let size = bytes.len() as i32;
+                    let pointer = bytes.as_ptr().cast::<c_char>();
+                    // SAFETY: the source, length and pointer remain valid during
+                    // the call; GLES copies the source before returning.
+                    unsafe { function(shader, 1, &pointer, &size) };
+                    return;
+                }
+            }
         }
     }
     // SAFETY: caller guarantees the original glShaderSource arguments are valid.
     unsafe { function(shader, count, strings, lengths) };
+}
+
+/// Desktop GLSL translation is opt-in until the fixed-function state pipeline
+/// exists; both the current and the previous variable name enable it.
+fn translation_enabled() -> bool {
+    fn on(name: &str) -> bool {
+        std::env::var_os(name).as_deref() == Some(std::ffi::OsStr::new("1"))
+    }
+    on("PROTON_EXPERIMENTAL_GLSL") || on("PROTON_EXPERIMENTAL_GLSL150")
 }
 
 /// Collect bounded sources without assuming NUL termination for explicit lengths.
@@ -266,7 +320,22 @@ unsafe fn collect_shader_source(count: i32, strings: *const *const c_char, lengt
 forward!(glCompileShader(shader: u32));
 forward!(glGetShaderiv(shader: u32, pname: u32, params: *mut i32));
 forward!(glGetShaderInfoLog(shader: u32, size: i32, length: *mut i32, log: *mut c_char));
-forward!(glDeleteShader(shader: u32));
+/// Delete a shader and forget its recorded stage.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glDeleteShader(shader: u32) {
+    if let Ok(mut map) = shader_stages().lock() { map.remove(&shader); }
+    type Entry = unsafe extern "system" fn(u32);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = dispatch(b"glDeleteShader\0", &ENTRY);
+    if address == 0 { record_error(); return; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    // SAFETY: the caller guarantees a current context and a valid shader id.
+    unsafe { function(shader) }
+}
 forward!(glCreateProgram() -> u32, 0);
 forward!(glAttachShader(program: u32, shader: u32));
 forward!(glDetachShader(program: u32, shader: u32));
