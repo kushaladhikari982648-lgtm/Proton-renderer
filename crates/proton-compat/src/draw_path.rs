@@ -25,6 +25,8 @@ pub type FlushFn = fn(u32) -> i32;
 pub struct DrawStats {
     pub draws: u32,
     pub flushes: u32,
+    /// Draws where client arrays were bound to the program's attributes.
+    pub array_binds: u32,
     pub program: u32,
 }
 
@@ -33,8 +35,10 @@ thread_local! {
     static ENABLED: Cell<bool> = Cell::new(false);
     static INITIALISED: Cell<bool> = Cell::new(false);
     static HOOK: Cell<Option<FlushFn>> = Cell::new(None);
+    static ARRAY_HOOK: Cell<Option<FlushFn>> = Cell::new(None);
     static DRAWS: Cell<u32> = Cell::new(0);
     static FLUSHES: Cell<u32> = Cell::new(0);
+    static ARRAY_BINDS: Cell<u32> = Cell::new(0);
 }
 
 /// Record the program bound by `glUseProgram`.
@@ -70,10 +74,16 @@ pub fn set_flush_hook(hook: Option<FlushFn>) {
     HOOK.with(|slot| slot.set(hook));
 }
 
+/// Replace the client-array binding implementation.
+pub fn set_array_hook(hook: Option<FlushFn>) {
+    ARRAY_HOOK.with(|slot| slot.set(hook));
+}
+
 pub fn stats() -> DrawStats {
     DrawStats {
         draws: DRAWS.with(Cell::get),
         flushes: FLUSHES.with(Cell::get),
+        array_binds: ARRAY_BINDS.with(Cell::get),
         program: current_program(),
     }
 }
@@ -83,6 +93,7 @@ pub fn reset() {
     set_program(0);
     DRAWS.with(|cell| cell.set(0));
     FLUSHES.with(|cell| cell.set(0));
+    ARRAY_BINDS.with(|cell| cell.set(0));
 }
 
 /// Called by every intercepted draw, before the real GLES call.
@@ -99,6 +110,17 @@ pub fn before_draw() {
     let hook = HOOK.with(Cell::get).unwrap_or(default_flush as FlushFn);
     let _ = hook(program);
     FLUSHES.with(|cell| cell.set(cell.get() + 1));
+
+    // Per-vertex data: map the host's client arrays onto the program's
+    // attributes, so `proton_Vertex` finally carries the geometry.
+    let arrays = ARRAY_HOOK.with(Cell::get).unwrap_or(default_bind_arrays as FlushFn);
+    let _ = arrays(program);
+    ARRAY_BINDS.with(|cell| cell.set(cell.get() + 1));
+}
+
+fn default_bind_arrays(program: u32) -> i32 {
+    // SAFETY: the interceptors are only reached with a GLES context current.
+    unsafe { crate::client_arrays::bind_current(program) }
 }
 
 fn default_flush(program: u32) -> i32 {
@@ -117,6 +139,12 @@ pub extern "system" fn proton_state_draws() -> u32 {
 #[no_mangle]
 pub extern "system" fn proton_state_flushes() -> u32 {
     stats().flushes
+}
+
+/// Number of draws where client arrays were bound on this thread.
+#[no_mangle]
+pub extern "system" fn proton_state_array_binds() -> u32 {
+    stats().array_binds
 }
 
 #[cfg(test)]
@@ -196,6 +224,44 @@ mod tests {
         assert_eq!(stats().flushes, 0);
         assert_eq!(CALLS_C.load(Ordering::SeqCst), 0);
         set_flush_hook(None);
+    }
+
+    static ARRAYS_CALLS: AtomicU32 = AtomicU32::new(0);
+    static ARRAYS_SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    fn hook_arrays(program: u32) -> i32 {
+        ARRAYS_CALLS.fetch_add(1, Ordering::SeqCst);
+        ARRAYS_SEEN.store(program, Ordering::SeqCst);
+        2
+    }
+
+    #[test]
+    fn client_arrays_are_bound_on_every_flushed_draw() {
+        reset();
+        set_enabled(true);
+        ARRAYS_CALLS.store(0, Ordering::SeqCst);
+        set_flush_hook(Some(hook_b));
+        set_array_hook(Some(hook_arrays));
+        set_program(11);
+        before_draw();
+        assert_eq!(ARRAYS_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(ARRAYS_SEEN.load(Ordering::SeqCst), 11);
+        assert_eq!(stats().array_binds, 1);
+        set_flush_hook(None);
+        set_array_hook(None);
+    }
+
+    #[test]
+    fn arrays_are_not_bound_when_flushing_is_off() {
+        reset();
+        set_enabled(false);
+        ARRAYS_CALLS.store(0, Ordering::SeqCst);
+        set_array_hook(Some(hook_arrays));
+        set_program(11);
+        before_draw();
+        assert_eq!(ARRAYS_CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(stats().array_binds, 0);
+        set_array_hook(None);
     }
 
     #[test]

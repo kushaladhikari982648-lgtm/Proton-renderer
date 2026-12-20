@@ -14,6 +14,7 @@ pub mod glsl;
 pub mod fixed_state;
 pub mod state_glue;
 pub mod draw_path;
+pub mod client_arrays;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
