@@ -576,7 +576,12 @@ mod tests {
         glEndList();
         glCallList(1);
         assert_eq!(modelview().0[12], 0.0);
-        assert_eq!(stats(), ListStats::default());
+        let counters = stats();
+        assert_eq!(
+            (counters.lists, counters.calls, counters.ops),
+            (0, 0, 0),
+            "a disabled pipeline captures and replays nothing"
+        );
 
         crate::draw_path::set_enabled(true);
         let name = glGenLists(1);
