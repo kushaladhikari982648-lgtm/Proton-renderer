@@ -162,8 +162,9 @@ still missing, so the blocker stands.
    prints a `proton:` diagnostics line with a runtime on/off switch, and the
    packaging check asserts the pipeline symbols are exported in both ABIs.
    `glBegin`/`glEnd` immediate mode is part of that build too: one .so now exports
-   the whole desktop GL 1.1 call set the layer models, with completed batches
-   handed to a host-installed submitter (or counted when there is none).
+   the whole desktop GL 1.1 call set the layer models, and completed batches are
+   either handed to a host-installed submitter or drawn by the layer itself
+   through a streaming VBO and the pre-transformed shader variant.
    **Still missing:** an immediate-mode batch uploader (so `glBegin`
    blocks inside lists render), packing client arrays into buffers for drivers
    that refuse client memory, spot lights/attenuation and multi-texture,

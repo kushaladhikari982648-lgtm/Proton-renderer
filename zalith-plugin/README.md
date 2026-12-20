@@ -283,12 +283,30 @@ proton_immediate_set_submitter(submit, user);   // NULL clears it
 `Vertex` is `{ float position[4]; float color[4]; float tex_coord[4]; }`, and the
 pointer is borrowed for the call only.
 
-With **no submitter installed the batch is counted, not drawn**:
-`im_unsubmitted` in the log line, `proton_state_immediate_unsubmitted()`. That is
-deliberate — the layer can already tell you what it dropped, and the built-in
-uploader that draws these batches through the program's `proton_*` attributes is
-the next piece of work. A batch issued while a display list is compiling is
-refused for the same reason and marks that list partial.
+With **no submitter installed the layer draws the batch itself**
+(`proton-compat::batch_upload`): the vertices are packed interleaved
+(`position vec4, colour vec4, texcoord vec4`, 48 bytes each), uploaded to one
+reused streaming VBO, bound to the current program's `proton_Vertex`,
+`proton_ColorIn` and `proton_MultiTexCoord0`, drawn with `glDrawArrays`, and the
+vertex state is restored afterwards. Attributes the program does not declare are
+reported, not treated as errors.
+
+That draw needs the **pre-transformed** shader variant
+(`FixedFeatures::pre_transformed`), which is what a batch requires: it sets
+`gl_Position = proton_Vertex`, passes the colour and texture coordinate straight
+through, asks for no matrices and no normal, and reports a fog coordinate of 0
+(the eye-space depth was lost when the block was baked). The uploader binds those
+names, so a host linking that variant gets immediate-mode geometry on screen.
+
+If nothing can draw the batch — no program bound, no attribute locations, the
+driver refused — it is counted rather than dropped silently: `im_unsubmitted` in
+the log line, `proton_state_immediate_unsubmitted()`. Successful built-in draws
+show up as `im_uploaded`. A batch issued while a display list is compiling is
+refused (it would bake record-time matrices) and marks that list partial.
+
+**Limits of this path:** a batch carries no normals, so immediate-mode geometry is
+unlit even when fixed-function lighting is enabled; only texture unit 0 is used;
+a batch is non-indexed by construction.
 
 ### Reading the log
 
@@ -321,8 +339,9 @@ were issued; `list_unsupported` counts `glBegin` batches replayed with no
 submission path; `lights`/`lighting`/`fog`/`alpha_test` show the shading state;
 `ignored_caps` counts desktop-only capabilities (for example `GL_TEXTURE_2D`)
 that were accepted instead of being forwarded as `GL_INVALID_ENUM`;
-`im_begins`/`im_batches`/`im_vertices`/`im_unsubmitted` are immediate-mode
-begin/end blocks, completed batches, submitted vertices and batches nothing drew.
+`im_begins`/`im_batches`/`im_vertices`/`im_unsubmitted`/`im_uploaded` are
+immediate-mode begin/end blocks, completed batches, submitted vertices, batches
+nothing drew, and batches this layer drew itself.
 
 A healthy capture for a real frame has non-zero `draws` and `flushes`, and
 `list_partial=0 list_unsupported=0`. Anything else is the signal to look at
