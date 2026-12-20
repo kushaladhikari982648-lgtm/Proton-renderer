@@ -143,10 +143,14 @@ still missing, so the blocker stands.
    bound program and `glDrawArrays`/`glDrawElements` flush the plan before
    forwarding, with `proton_state_draws()`/`proton_state_flushes()` counters for
    device logs. Flushing stays opt-in so the library changes nothing by default.
-   **Still missing:** per-vertex attribute data (client arrays), display lists,
-   lighting/fog/alpha-test emulation, per-context rather than thread-local state,
-   a GLES 2 fallback, and folding `immediate::Recorder`'s parallel matrix stacks
-   onto `FixedState`.
+   Client arrays (`glVertexPointer`, `glNormalPointer`, `glColorPointer`,
+   `glTexCoordPointer`, `glEnableClientState`, `glClientActiveTexture`) are
+   tracked and bound to the program's `proton_*` attributes on each draw, so
+   `proton_Vertex` carries real geometry; disabled arrays fall back to
+   current-state constants. **Still missing:** packing client arrays into buffers
+   for drivers that refuse client memory, display lists, lighting/fog/alpha-test
+   emulation, per-context rather than thread-local state, a GLES 2 fallback, and
+   folding `immediate::Recorder`'s parallel matrix stacks onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.

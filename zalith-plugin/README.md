@@ -246,6 +246,39 @@ rather than thread-local state, and enabling translation in the shipped APK. So 
 draw now flushes correct state into correct uniforms, but the geometry path is
 still the host's own vertex data.
 
+## Client arrays (`proton-compat::client_arrays`)
+
+Desktop GL describes geometry in client memory; GLES wants attributes. This
+module closes that gap for the GL 1.x call set:
+
+- `glEnableClientState`/`glDisableClientState` for `GL_VERTEX_ARRAY`,
+  `GL_NORMAL_ARRAY`, `GL_COLOR_ARRAY` and `GL_TEXTURE_COORD_ARRAY`,
+- `glVertexPointer`, `glNormalPointer`, `glColorPointer`, `glTexCoordPointer`,
+- `glClientActiveTexture`, which selects the unit `glTexCoordPointer` targets.
+
+On every flushed draw the enabled arrays are bound to the program's `proton_*`
+locations with `glVertexAttribPointer` + `glEnableVertexAttribArray`, so
+`proton_Vertex` finally carries real per-vertex positions. Attributes with no
+enabled array fall back to the current-state constants from `fixed_state` — and
+their array is disabled first, so stale attribute state from an earlier draw
+cannot leak in. Locations are cached per program.
+
+Type mapping: `GL_FLOAT`, `GL_BYTE`, `GL_UNSIGNED_BYTE`, `GL_SHORT`,
+`GL_UNSIGNED_SHORT`, `GL_INT`, `GL_UNSIGNED_INT` and `GL_HALF_FLOAT` map to their
+GLES equivalents, with normalisation set for the integer types as desktop GL
+interprets them. `GL_DOUBLE` and the packed types (`GL_2_BYTES`, …) are reported
+as unsupported and the attribute is disabled: converting them needs a copy, which
+is not implemented.
+
+`proton_state_array_binds()` reports how many draws bound arrays, so a device log
+shows whether the path engaged.
+
+**Limits:** pointers are handed to GLES as client memory, which is legal in GLES
+2/3 with no `GL_ARRAY_BUFFER` bound but will need a packing path on a driver that
+refuses client arrays. Index arrays for `glDrawElements` are still supplied by the
+host, there are no secondary-colour/edge-flag/fog-coordinate arrays, and the
+fixed-function pipeline (program 0) is still not emulated.
+
 ## Compatibility and performance development
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
