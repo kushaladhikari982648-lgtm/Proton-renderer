@@ -473,6 +473,7 @@ mod tests {
             flat_shading: false,
             fog: true,
             alpha_test: true,
+            pre_transformed: false,
         };
         let shader = generate(features);
 
