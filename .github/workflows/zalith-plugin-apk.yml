@@ -1,0 +1,286 @@
+name: Zalith renderer plugin APK (downloadable)
+
+# Builds the Zalith renderer-plugin APK on this branch and publishes it as a
+# downloadable GitHub pre-release, so the descriptor and the native library can
+# be checked on a real device.
+#
+# This APK is an ENGINEERING TEST. `proton-compat` forwards the GLES core ABI to
+# the system driver and, with `experimental-fixed-state` compiled in (which this
+# build does), also emulates the desktop GL 1.1 fixed-function pipeline: state
+# upload, client arrays, display lists, lighting/fog/alpha test and GLSL
+# translation. It does not create EGL contexts or pixel formats itself.
+# Minecraft 1.12.2 still fails at its GL11 capability check, so this is not yet a
+# renderer you can play on. See zalith-plugin/README.md for the exact gap and for
+# how to read the diagnostics the APK now emits.
+
+on:
+  push:
+    branches: [arena/46e9412f-proton-renderer]
+    paths:
+      - 'crates/**'
+      - 'zalith-plugin/**'
+      - 'scripts/**'
+      - '.github/workflows/zalith-plugin-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Colour codes would defeat the `^error`/`^failures:` annotations below, and
+  # runner log storage is not always reachable, so annotations are the way a
+  # failure gets read.
+  CARGO_TERM_COLOR: never
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK and NDK
+        run: ./.github/scripts/ci-run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Test Rust workspace
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee /tmp/cargo-test.log || {
+            ./.github/scripts/annotate-log.sh /tmp/cargo-test.log '^error(\[|:)' '^failures:' 'panicked at'
+            # Runner log storage is not always reachable, so annotate the tail too.
+            tail -25 /tmp/cargo-test.log > /tmp/cargo-tail.log
+            ./.github/scripts/annotate-log.sh /tmp/cargo-tail.log '.*'
+            exit 1
+          }
+
+      - name: GLSL translator unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib glsl:: 2>&1 | tee /tmp/glsl-tests.log
+          result=$(grep -E '^test result:' /tmp/glsl-tests.log | head -1)
+          echo "::notice::GLSL translator: $result"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/glsl-tests.log
+
+      - name: Translated vertex shader (medium, legacy 1.20)
+        run: |
+          cargo run -q -p proton-compat --example glsl_dump -- vertex 2>&1 \
+            | grep -E "proton_|gl_Position|texture\(|^#version|^out |^in |compat:" \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
+
+      - name: Fixed-state pipeline unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib fixed_state:: 2>&1 | tee /tmp/state-tests.log
+          result=$(grep -E '^test result:' /tmp/state-tests.log | head -1)
+          echo "::notice::Fixed-state pipeline: $result"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/state-tests.log
+
+      - name: Program-bound upload unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib state_glue:: 2>&1 | tee /tmp/upload-tests.log
+          result=$(grep -E '^test result:' /tmp/upload-tests.log | head -1)
+          echo "::notice::Plan upload: $result"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/upload-tests.log
+
+      - name: Client-array mapping unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib client_arrays:: 2>&1 | tee /tmp/arrays-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/arrays-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Client arrays: $(grep -E '^test result:' /tmp/arrays-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/arrays-tests.log
+      - name: Display-list unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib display_list:: 2>&1 | tee /tmp/list-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/list-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Display lists: $(grep -E '^test result:' /tmp/list-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-tests.log
+      - name: Shading state, fixed shader and batch-upload unit tests
+        run: |
+          set -o pipefail
+          for suite in lighting:: fog:: alpha_test:: fixed_shader:: batch_upload::; do
+            log="/tmp/state3-${suite%%::*}-tests.log"
+            cargo test -p proton-compat --lib "$suite" 2>&1 | tee "$log" || {
+              ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' 'panicked at'
+              exit 1
+            }
+            echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"
+            grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
+      - name: Fixed-state feature suites (lists, pipeline, diagnostics)
+        run: |
+          set -o pipefail
+          for suite in list_entry:: pipeline_entry:: state_report:: immediate_entry:: gl11_entry::; do
+            log="/tmp/ff-${suite%%::*}-tests.log"
+            cargo test -p proton-compat --features experimental-fixed-state --lib "$suite" 2>&1 | tee "$log" || {
+              ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' '^failures:' 'panicked at'
+              tail -20 "$log" > "/tmp/state3-tail.log"
+              ./.github/scripts/annotate-log.sh "/tmp/state3-tail.log" '.*'
+              exit 1
+            }
+            echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"
+            grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
+
+      - name: Draw-path interception unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib draw_path:: 2>&1 | tee /tmp/draw-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/draw-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Draw path: $(grep -E '^test result:' /tmp/draw-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/draw-tests.log
+
+      - name: Fixed-state GL entry points
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --features experimental-fixed-state --lib state_entry:: 2>&1 \
+            | tee /tmp/entry-tests.log || {
+              ./.github/scripts/annotate-log.sh /tmp/entry-tests.log '^error(\[|:)' 'panicked at'
+              exit 1
+            }
+          echo "::notice::GL entry points: $(grep -E '^test result:' /tmp/entry-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/entry-tests.log
+
+      - name: State pipeline plan (matrices derived from stack)
+        run: |
+          cargo run -q -p proton-compat --example glsl_dump -- state 2>&1 \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
+
+      - name: Translated fragment shader (medium, fog + 2 samplers + discard)
+        run: |
+          cargo run -q -p proton-compat --example glsl_dump -- fragment 2>&1 \
+            | grep -E "proton_|texture\(|^#version|^out |^in |compat:" \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
+
+      - name: Test experimental legacy ABI
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
+
+      - name: Install cargo-ndk
+        run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
+
+      - name: Build discoverable renderer-plugin APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh --discoverable
+
+      - name: Package APK and checksum
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./.github/scripts/package-experimental-nightly.sh
+
+      - name: Verify descriptors and exported symbols
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/check-zalith-prototype.sh --discoverable
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-zalith-plugin-apk
+          path: |
+            artifacts/Proton-Zalith-Prototype-debug.apk
+            artifacts/Proton-Zalith-Prototype-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish downloadable pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zalith-plugin-nightly
+          name: Zalith renderer plugin — engineering nightly
+          prerelease: true
+          fail_on_unmatched_files: true
+          body: |
+            **Engineering test, not a working Minecraft renderer. Nothing in this
+            build has run on a GPU or a device yet.**
+
+            `libproton_renderer.so` (arm64-v8a and armeabi-v7a) exports the GLES
+            core ABI and forwards it to the system GLES driver, declares the legacy
+            Zalith/FCL renderer-plugin descriptor so the launcher can discover it,
+            and carries a desktop OpenGL 1.1 fixed-function emulation **compiled in
+            and enabled**:
+
+            - matrix stacks and per-draw uniform upload (`glMatrixMode`,
+              `glTranslate*`, `glOrtho`, …),
+            - client arrays (`glVertexPointer`, `glEnableClientState`, …) bound to
+              the program's `proton_*` attributes,
+            - display lists (`glGenLists`, `glNewList`, `glCallList`, `glCallLists`),
+            - lighting, fog and the alpha test, with a generated GLSL ES 3.00
+              vertex/fragment pair for program 0,
+            - `glBegin`/`glEnd` immediate mode, drawn through one reused streaming
+              VBO with the pre-transformed shader variant,
+            - a desktop-GLSL to ES 3.00 translator — implemented but **off unless
+              `PROTON_EXPERIMENTAL_GLSL=1`**,
+            - **every desktop GL 1.1 name LWJGL 2.9.4 asks for** (229 of them). The
+              device failure `org.lwjgl.LWJGLException: GL11 not supported`
+              (logged with `Couldn't set pixel format`) was LWJGL's generated
+              `ContextCapabilities` AND-ing all 229 function addresses and
+              throwing if any one was zero; this build answers 117 addresses that
+              were missing. Calls GLES cannot express at all are exported,
+              counted (`gl11_ignored`) and logged once by name instead of faked.
+
+            It does **not** create EGL contexts and does not link those shaders
+            itself: a host must do both. Whether Minecraft 1.12.2 now gets past
+            `ContextCapabilities` is **unverified** — the address-count cause of
+            `GL11 not supported` is fixed, nothing more is claimed. A `glBegin` block
+            inside a display list compiles and replays its state but is not
+            submitted (`list_unsupported` counts it). Immediate-mode batches are
+            unlit, single-texture-unit and non-indexed. There is no GLES 2 fallback
+            and state is thread-local rather than per-context.
+
+            What this build is for: install, discovery, and diagnostics.
+
+            ```sh
+            adb install -r Proton-Zalith-Prototype-debug.apk
+            adb logcat -c
+            adb logcat -s System.err | grep 'proton:'
+            ```
+
+            One `proton:` line reports `draws`, `flushes`, `arrays`, `program`,
+            `lists`/`list_calls`/`list_ops`/`list_partial`/`list_unsupported`, the
+            `im_*` immediate-mode counters, `lights`/`lighting`/`fog`/`alpha_test`
+            `ignored_caps` and `gl11_ignored` (desktop GL 1.1 calls this layer
+            accepted but cannot perform — each name is also logged once, e.g.
+            `proton: ignored glRasterPos3f (no GLES equivalent)`). A healthy first
+            capture has non-zero `draws` and `flushes` with `list_partial=0`;
+            anything else points at a missing piece, not a rendering bug to chase. `proton_state_set_enabled(0)`
+            switches the whole pipeline off at run time, returning the previous
+            value, so a misbehaving path needs no rebuild.
+
+            The checksum asset is `sha256sum` output for the APK. See
+            `zalith-plugin/README.md` in the repository for the full gap list and
+            what is still missing.
+
+            Built from `${{ github.sha }}` ([workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})).
+          files: |
+            artifacts/Proton-Zalith-Prototype-debug.apk
+            artifacts/Proton-Zalith-Prototype-debug.apk.sha256

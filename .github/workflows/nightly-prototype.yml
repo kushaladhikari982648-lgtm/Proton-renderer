@@ -1,0 +1,55 @@
+name: Experimental Zalith APK artifact (no release)
+
+on:
+  push:
+    branches: [arena/6c673b4f-proton-renderer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK and NDK
+        run: ./.github/scripts/ci-run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Test Rust workspace
+        run: ./.github/scripts/ci-run.sh cargo test --workspace
+      - name: Test experimental legacy ABI
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
+      - name: Test explicit legacy GLES host
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-gl --features legacy-host
+      - name: Check EGL smoke example and state-restoration test code
+        run: ./.github/scripts/ci-run.sh cargo check -p proton-gl --features egl-smoke,legacy-host --example egl_smoke
+      - name: Install cargo-ndk
+        run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
+      - name: Build discoverable engineering-test APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh --discoverable
+      - name: Package APK and checksum (no release)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./.github/scripts/package-experimental-nightly.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-zalith-test-${{ github.sha }}
+          path: |
+            artifacts/Proton-Zalith-Prototype-debug.apk
+            artifacts/Proton-Zalith-Prototype-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 14

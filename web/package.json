@@ -1,0 +1,17 @@
+{
+  "name": "proton-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runnable, testable voxel renderer for the Proton project: CPU rasterizer, chunk streaming, greedy meshing, browser demo and golden-frame tests.",
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "shots": "node tools/render-shot.mjs",
+    "selfcheck": "node tools/selfcheck.mjs"
+  }
+}

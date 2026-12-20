@@ -1,0 +1,73 @@
+name: Android smoke APK
+
+# The APK is a debug-only CI artifact, not a published release.
+on:
+  push:
+    branches: [arena/50fbaed6-proton-renderer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK and NDK
+        run: ./.github/scripts/ci-run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Set up Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Check procedure table is current
+        run: python3 scripts/generate-gl-proc-table.py --check
+      - name: Test Rust workspace
+        run: ./.github/scripts/ci-run.sh cargo test --workspace
+      - name: Test experimental legacy ABI
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
+      - name: Test explicit legacy GLES host
+        run: ./.github/scripts/ci-run.sh cargo test -p proton-gl --features legacy-host
+      - name: Install cargo-ndk
+        run: ./.github/scripts/ci-run.sh cargo install cargo-ndk --locked
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-android-apk.sh
+      - name: Check APK and signature
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          unzip -l "$APK" | grep 'lib/.*libproton_android.so'
+      - name: Build non-discoverable Zalith prototype
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/build-zalith-prototype.sh
+      - name: Verify Zalith descriptor and native exports
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh ./scripts/check-zalith-prototype.sh
+      - name: Cross-build experimental ABI for Android (not an APK)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh cargo ndk -t arm64-v8a -t armeabi-v7a -o /tmp/proton-legacy-abi build -p proton-compat --release --features experimental-legacy-ffi
+          for abi in arm64-v8a armeabi-v7a; do
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -Ws "/tmp/proton-legacy-abi/$abi/libproton_renderer.so" > "/tmp/proton-$abi.symbols"
+            for symbol in proton_legacy_create proton_legacy_bind glBegin glEnd glTexCoord4f glVertex2fv glColor4ubv; do
+              grep -Eq "GLOBAL.*DEFAULT.*[[:space:]]$symbol$" "/tmp/proton-$abi.symbols"
+            done
+          done
+      - name: Cross-build explicit GLES host for Android (not an APK)
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./.github/scripts/ci-run.sh cargo ndk -t arm64-v8a -t armeabi-v7a build -p proton-gl --release --features legacy-host
