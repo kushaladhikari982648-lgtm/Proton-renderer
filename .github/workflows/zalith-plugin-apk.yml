@@ -22,6 +22,12 @@ on:
 permissions:
   contents: write
 
+env:
+  # Colour codes would defeat the `^error`/`^failures:` annotations below, and
+  # runner log storage is not always reachable, so annotations are the way a
+  # failure gets read.
+  CARGO_TERM_COLOR: never
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -46,9 +52,6 @@ jobs:
           gradle-version: '8.9'
 
       - name: Test Rust workspace
-        # Colour codes would defeat the `^error`/`^failures:` annotations below.
-        env:
-          CARGO_TERM_COLOR: never
         run: |
           set -o pipefail
           cargo test --workspace 2>&1 | tee /tmp/cargo-test.log || {
@@ -129,6 +132,8 @@ jobs:
             log="/tmp/ff-${suite%%::*}-tests.log"
             cargo test -p proton-compat --features experimental-fixed-state --lib "$suite" 2>&1 | tee "$log" || {
               ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' '^failures:' 'panicked at'
+              tail -20 "$log" > "/tmp/state3-tail.log"
+              ./.github/scripts/annotate-log.sh "/tmp/state3-tail.log" '.*'
               exit 1
             }
             echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"

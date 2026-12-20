@@ -586,7 +586,7 @@ mod tests {
         assert!(set_capability(GL_NORMALIZE, true));
         assert_eq!(ignored_capabilities(), 2);
         assert!(owns_capability(GL_TEXTURE_2D));
-        assert!(!owns_capability(GL_TEXTURE_1D));
+        assert!(!owns_capability(0x0B71 /* GL_DEPTH_TEST */), "a GLES capability is not ours");
 
         assert!(set_capability(GL_LIGHT0 + 1, false));
         assert_eq!(proton_state_lights(), 1);
