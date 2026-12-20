@@ -104,6 +104,15 @@ jobs:
           }
           echo "::notice::Display lists: $(grep -E '^test result:' /tmp/list-tests.log | head -1)"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-tests.log
+      - name: Display-list entry-point tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --features experimental-fixed-state --lib list_entry:: 2>&1 | tee /tmp/list-entry-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/list-entry-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Display-list entry points: $(grep -E '^test result:' /tmp/list-entry-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-entry-tests.log
 
       - name: Draw-path interception unit tests
         run: |

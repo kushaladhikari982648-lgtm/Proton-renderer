@@ -15,10 +15,15 @@
 //!   `glActiveTexture` is already forwarded by the crate and cannot be
 //!   redefined here.
 //!
+//! While a display list is being compiled, every entry point below hands its
+//! operation to [`crate::list_entry::record`] instead of applying it, which is
+//! what `GL_COMPILE` means. `GL_COMPILE_AND_EXECUTE` keeps executing.
+//!
 //! The state is thread-local, which matches GL's "context must be current on the
 //! calling thread" rule but does not follow contexts that move between threads:
 //! call [`proton_state_reset`] when the current context changes.
 
+use crate::display_list::ListOp;
 use crate::fixed_state::{DerivedMatrices, FixedState};
 use crate::immediate::MatrixMode;
 use crate::matrix::{Matrix, StackError};
@@ -109,21 +114,33 @@ pub extern "system" fn glMatrixMode(mode: u32) {
             return;
         }
     };
+    if crate::list_entry::record(ListOp::MatrixMode(selected)) {
+        return;
+    }
     with_state(|state| state.matrix_mode(selected));
 }
 
 #[no_mangle]
 pub extern "system" fn glPushMatrix() {
+    if crate::list_entry::record(ListOp::PushMatrix) {
+        return;
+    }
     with_state(|state| report_stack(state.push()));
 }
 
 #[no_mangle]
 pub extern "system" fn glPopMatrix() {
+    if crate::list_entry::record(ListOp::PopMatrix) {
+        return;
+    }
     with_state(|state| report_stack(state.pop()));
 }
 
 #[no_mangle]
 pub extern "system" fn glLoadIdentity() {
+    if crate::list_entry::record(ListOp::LoadIdentity) {
+        return;
+    }
     with_state(|state| state.load_identity());
 }
 
@@ -132,6 +149,9 @@ pub extern "system" fn glLoadIdentity() {
 #[no_mangle]
 pub unsafe extern "system" fn glLoadMatrixf(matrix: *const f32) {
     if let Some(matrix) = unsafe { matrix_from_f32(matrix) } {
+        if crate::list_entry::record(ListOp::Load(matrix)) {
+            return;
+        }
         with_state(|state| state.load(matrix));
     }
 }
@@ -141,6 +161,9 @@ pub unsafe extern "system" fn glLoadMatrixf(matrix: *const f32) {
 #[no_mangle]
 pub unsafe extern "system" fn glLoadMatrixd(matrix: *const f64) {
     if let Some(matrix) = unsafe { matrix_from_f64(matrix) } {
+        if crate::list_entry::record(ListOp::Load(matrix)) {
+            return;
+        }
         with_state(|state| state.load(matrix));
     }
 }
@@ -150,6 +173,9 @@ pub unsafe extern "system" fn glLoadMatrixd(matrix: *const f64) {
 #[no_mangle]
 pub unsafe extern "system" fn glMultMatrixf(matrix: *const f32) {
     if let Some(matrix) = unsafe { matrix_from_f32(matrix) } {
+        if crate::list_entry::record(ListOp::Multiply(matrix)) {
+            return;
+        }
         with_state(|state| state.multiply(matrix));
     }
 }
@@ -159,47 +185,75 @@ pub unsafe extern "system" fn glMultMatrixf(matrix: *const f32) {
 #[no_mangle]
 pub unsafe extern "system" fn glMultMatrixd(matrix: *const f64) {
     if let Some(matrix) = unsafe { matrix_from_f64(matrix) } {
+        if crate::list_entry::record(ListOp::Multiply(matrix)) {
+            return;
+        }
         with_state(|state| state.multiply(matrix));
     }
 }
 
 #[no_mangle]
 pub extern "system" fn glTranslatef(x: f32, y: f32, z: f32) {
+    if crate::list_entry::record(ListOp::Translate([x as f64, y as f64, z as f64])) {
+        return;
+    }
     with_state(|state| state.translate(x as f64, y as f64, z as f64));
 }
 
 #[no_mangle]
 pub extern "system" fn glTranslated(x: f64, y: f64, z: f64) {
+    if crate::list_entry::record(ListOp::Translate([x, y, z])) {
+        return;
+    }
     with_state(|state| state.translate(x, y, z));
 }
 
 #[no_mangle]
 pub extern "system" fn glRotatef(angle: f32, x: f32, y: f32, z: f32) {
+    let op = ListOp::Rotate { degrees: angle as f64, axis: [x as f64, y as f64, z as f64] };
+    if crate::list_entry::record(op) {
+        return;
+    }
     with_state(|state| state.rotate(angle as f64, x as f64, y as f64, z as f64));
 }
 
 #[no_mangle]
 pub extern "system" fn glRotated(angle: f64, x: f64, y: f64, z: f64) {
+    if crate::list_entry::record(ListOp::Rotate { degrees: angle, axis: [x, y, z] }) {
+        return;
+    }
     with_state(|state| state.rotate(angle, x, y, z));
 }
 
 #[no_mangle]
 pub extern "system" fn glScalef(x: f32, y: f32, z: f32) {
+    if crate::list_entry::record(ListOp::Scale([x as f64, y as f64, z as f64])) {
+        return;
+    }
     with_state(|state| state.scale(x as f64, y as f64, z as f64));
 }
 
 #[no_mangle]
 pub extern "system" fn glScaled(x: f64, y: f64, z: f64) {
+    if crate::list_entry::record(ListOp::Scale([x, y, z])) {
+        return;
+    }
     with_state(|state| state.scale(x, y, z));
 }
 
 #[no_mangle]
 pub extern "system" fn glOrtho(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) {
+    if crate::list_entry::record(ListOp::Ortho([left, right, bottom, top, near, far])) {
+        return;
+    }
     with_state(|state| state.ortho(left, right, bottom, top, near, far));
 }
 
 #[no_mangle]
 pub extern "system" fn glFrustum(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) {
+    if crate::list_entry::record(ListOp::Frustum([left, right, bottom, top, near, far])) {
+        return;
+    }
     with_state(|state| state.frustum(left, right, bottom, top, near, far));
 }
 
@@ -207,21 +261,33 @@ pub extern "system" fn glFrustum(left: f64, right: f64, bottom: f64, top: f64, n
 
 #[no_mangle]
 pub extern "system" fn glColor3f(r: f32, g: f32, b: f32) {
+    if crate::list_entry::record(ListOp::Color([r, g, b, 1.0])) {
+        return;
+    }
     with_state(|state| state.set_color([r, g, b, 1.0]));
 }
 
 #[no_mangle]
 pub extern "system" fn glColor4f(r: f32, g: f32, b: f32, a: f32) {
+    if crate::list_entry::record(ListOp::Color([r, g, b, a])) {
+        return;
+    }
     with_state(|state| state.set_color([r, g, b, a]));
 }
 
 #[no_mangle]
 pub extern "system" fn glNormal3f(x: f32, y: f32, z: f32) {
+    if crate::list_entry::record(ListOp::Normal([x, y, z])) {
+        return;
+    }
     with_state(|state| state.set_normal([x, y, z]));
 }
 
 #[no_mangle]
 pub extern "system" fn glTexCoord2f(s: f32, t: f32) {
+    if crate::list_entry::record(ListOp::TexCoord([s as f64, t as f64, 0.0, 1.0])) {
+        return;
+    }
     with_state(|state| {
         let unit = state.active_unit();
         let _ = state.set_tex_coord(unit, [s as f64, t as f64, 0.0, 1.0]);
@@ -230,6 +296,9 @@ pub extern "system" fn glTexCoord2f(s: f32, t: f32) {
 
 #[no_mangle]
 pub extern "system" fn glTexCoord4f(s: f32, t: f32, r: f32, q: f32) {
+    if crate::list_entry::record(ListOp::TexCoord([s as f64, t as f64, r as f64, q as f64])) {
+        return;
+    }
     with_state(|state| {
         let unit = state.active_unit();
         let _ = state.set_tex_coord(unit, [s as f64, t as f64, r as f64, q as f64]);
@@ -238,6 +307,10 @@ pub extern "system" fn glTexCoord4f(s: f32, t: f32, r: f32, q: f32) {
 
 #[no_mangle]
 pub extern "system" fn glMultiTexCoord4f(target: u32, s: f32, t: f32, r: f32, q: f32) {
+    let coord = [s as f64, t as f64, r as f64, q as f64];
+    if crate::list_entry::record(ListOp::MultiTexCoord { target, coord }) {
+        return;
+    }
     let unit = target.wrapping_sub(GL_TEXTURE0) as usize;
     with_state(|state| {
         if state.set_tex_coord(unit, [s as f64, t as f64, r as f64, q as f64]).is_err() {

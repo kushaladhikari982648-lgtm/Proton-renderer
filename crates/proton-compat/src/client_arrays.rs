@@ -28,6 +28,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
+#[cfg(feature = "experimental-fixed-state")]
+use crate::display_list::ListOp;
 use crate::fixed_state::CurrentAttributes;
 
 pub const GL_VERTEX_ARRAY: u32 = 0x8074;
@@ -475,6 +477,10 @@ pub unsafe fn bind_current(program: u32) -> i32 {
 
 #[no_mangle]
 pub extern "system" fn glEnableClientState(capability: u32) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         if let Some(kind) = ArrayKind::from_capability(capability, arrays.client_unit()) {
             arrays.set_enabled(kind, true);
@@ -484,6 +490,10 @@ pub extern "system" fn glEnableClientState(capability: u32) {
 
 #[no_mangle]
 pub extern "system" fn glDisableClientState(capability: u32) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         if let Some(kind) = ArrayKind::from_capability(capability, arrays.client_unit()) {
             arrays.set_enabled(kind, false);
@@ -495,6 +505,10 @@ pub extern "system" fn glDisableClientState(capability: u32) {
 /// `pointer` must remain readable for the vertices the application draws.
 #[no_mangle]
 pub unsafe extern "system" fn glVertexPointer(size: i32, gl_type: u32, stride: i32, pointer: *const c_void) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         arrays.set_pointer(ArrayKind::Vertex, size, gl_type, stride, pointer as usize)
     });
@@ -504,6 +518,10 @@ pub unsafe extern "system" fn glVertexPointer(size: i32, gl_type: u32, stride: i
 /// `pointer` must remain readable for the vertices the application draws.
 #[no_mangle]
 pub unsafe extern "system" fn glNormalPointer(gl_type: u32, stride: i32, pointer: *const c_void) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         arrays.set_pointer(ArrayKind::Normal, 3, gl_type, stride, pointer as usize)
     });
@@ -513,6 +531,10 @@ pub unsafe extern "system" fn glNormalPointer(gl_type: u32, stride: i32, pointer
 /// `pointer` must remain readable for the vertices the application draws.
 #[no_mangle]
 pub unsafe extern "system" fn glColorPointer(size: i32, gl_type: u32, stride: i32, pointer: *const c_void) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         arrays.set_pointer(ArrayKind::Color, size, gl_type, stride, pointer as usize)
     });
@@ -522,6 +544,10 @@ pub unsafe extern "system" fn glColorPointer(size: i32, gl_type: u32, stride: i3
 /// `pointer` must remain readable for the vertices the application draws.
 #[no_mangle]
 pub unsafe extern "system" fn glTexCoordPointer(size: i32, gl_type: u32, stride: i32, pointer: *const c_void) {
+    // Array commands are not stored in display lists, so a list that issues them
+    // is reported as partial instead of looking complete.
+    #[cfg(feature = "experimental-fixed-state")]
+    crate::list_entry::note_uncaptured();
     with_arrays(|arrays| {
         let unit = arrays.client_unit();
         arrays.set_pointer(ArrayKind::TexCoord(unit), size, gl_type, stride, pointer as usize)
@@ -530,6 +556,10 @@ pub unsafe extern "system" fn glTexCoordPointer(size: i32, gl_type: u32, stride:
 
 #[no_mangle]
 pub extern "system" fn glClientActiveTexture(texture: u32) {
+    #[cfg(feature = "experimental-fixed-state")]
+    if crate::list_entry::record(ListOp::ClientActiveTexture(texture)) {
+        return;
+    }
     let unit = texture.wrapping_sub(GL_TEXTURE0) as usize;
     with_arrays(|arrays| {
         arrays.set_client_unit(unit);

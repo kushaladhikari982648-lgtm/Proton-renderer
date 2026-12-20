@@ -63,6 +63,12 @@ fn enabled() -> bool {
     ENABLED.with(Cell::get)
 }
 
+/// Whether the fixed-function pipeline is active on this thread. Display-list
+/// recording follows the same switch, so emulation turns on and off as one unit.
+pub fn is_enabled() -> bool {
+    enabled()
+}
+
 /// Force flushing on or off, overriding the build default and environment.
 pub fn set_enabled(value: bool) {
     INITIALISED.with(|initialised| initialised.set(true));

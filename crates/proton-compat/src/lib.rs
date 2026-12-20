@@ -23,6 +23,8 @@ pub mod contexts;
 pub mod legacy_ffi;
 #[cfg(feature = "experimental-fixed-state")]
 pub mod state_entry;
+#[cfg(feature = "experimental-fixed-state")]
+pub mod list_entry;
 
 #[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
 compile_error!(
@@ -207,9 +209,39 @@ pub unsafe extern "system" fn glDepthRange(near: f64, far: f64) {
     // SAFETY: forwarded function has the same context precondition.
     unsafe { glDepthRangef(near.clamp(0.0, 1.0) as f32, far.clamp(0.0, 1.0) as f32) };
 }
+/// Forward a void GLES call after offering it to the display-list recorder.
+///
+/// With the `experimental-fixed-state` feature off this is `forward!`. With it
+/// on, a call made while a list is being compiled is stored instead of executed,
+/// which is what `GL_COMPILE` requires.
+macro_rules! recording_forward {
+    ($name:ident ( $($arg:ident : $ty:ty),* ), $record:expr) => {
+        /// # Safety
+        /// A compatible GLES context must be current on this thread.
+        #[no_mangle]
+        pub unsafe extern "system" fn $name($($arg: $ty),*) {
+            #[cfg(feature = "experimental-fixed-state")]
+            {
+                // Captured by the open display list, so it must not run now.
+                if crate::list_entry::record($record) {
+                    return;
+                }
+            }
+            type Entry = unsafe extern "system" fn($($ty),*);
+            static ENTRY: OnceLock<usize> = OnceLock::new();
+            let address = dispatch(concat!(stringify!($name), "\0").as_bytes(), &ENTRY);
+            if address == 0 { record_error(); return; }
+            // SAFETY: the symbol and backend resolver must match this GLES ABI.
+            let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+            // SAFETY: the caller guarantees a current context and valid arguments.
+            unsafe { function($($arg),*) }
+        }
+    };
+}
+
 forward!(glClear(mask: u32));
-forward!(glEnable(cap: u32));
-forward!(glDisable(cap: u32));
+recording_forward!(glEnable(cap: u32), crate::display_list::ListOp::Enable(cap));
+recording_forward!(glDisable(cap: u32), crate::display_list::ListOp::Disable(cap));
 /// Draw arrays, flushing fixed-function state first when the draw path is on.
 ///
 /// # Safety
@@ -413,10 +445,10 @@ forward!(glUniform1i(location: i32, value: i32));
 forward!(glUniformMatrix4fv(location: i32, count: i32, transpose: u8, value: *const f32));
 forward!(glEnableVertexAttribArray(index: u32));
 forward!(glVertexAttribPointer(index: u32, size: i32, kind: u32, normalized: u8, stride: i32, pointer: *const c_void));
-forward!(glActiveTexture(texture: u32));
+recording_forward!(glActiveTexture(texture: u32), crate::display_list::ListOp::ActiveTexture(texture));
 forward!(glGenTextures(n: i32, textures: *mut u32));
 forward!(glDeleteTextures(n: i32, textures: *const u32));
-forward!(glBindTexture(target: u32, texture: u32));
+recording_forward!(glBindTexture(target: u32, texture: u32), crate::display_list::ListOp::BindTexture { target, texture });
 forward!(glTexParameteri(target: u32, pname: u32, value: i32));
 forward!(glTexImage2D(target: u32, level: i32, internal: i32, width: i32, height: i32, border: i32, format: u32, kind: u32, pixels: *const c_void));
 
