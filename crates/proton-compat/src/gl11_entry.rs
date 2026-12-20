@@ -237,10 +237,10 @@ pub extern "system" fn glRenderMode(mode: u32) -> i32 {
 // ------------------------------------------------- calls GLES cannot do --
 
 macro_rules! desktop_only {
-    ($( fn $name:ident($($arg:ty),* $(,)?) $(-> $ret:ty)? ; )*) => {
+    ($( fn $name:ident($($arg:ident: $arg_type:ty),* $(,)?) $(-> $ret:ty)? ; )*) => {
         $(
             #[no_mangle]
-            pub extern "system" fn $name($(_: $arg),*) $(-> $ret)? {
+            pub extern "system" fn $name($(_: $arg_type),*) $(-> $ret)? {
                 note_ignored(stringify!($name));
                 nothing()
             }
