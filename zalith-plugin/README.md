@@ -255,11 +255,40 @@ the fixed-function pipeline is **compiled in and active**:
 - client arrays bound to the program's `proton_*` attributes on each draw,
 - display lists (`glGenLists`, `glNewList`, `glCallList`, `glCallLists`, …),
 - lighting, fog and the alpha test, plus the fixed-function shader generator,
+- immediate mode: `glBegin`/`glEnd` with `glVertex*`, `glColor*` and `glTexCoord*`,
 - GLSL translation of the application's own shaders.
 
 `scripts/check-zalith-prototype.sh` verifies those symbols are exported in both
 ABIs, so a suspicion that "the feature was not actually compiled in" is checkable
 from the APK itself.
+
+### Immediate mode (`glBegin`/`glEnd`)
+
+The `glBegin` family used to exist only behind `experimental-legacy-ffi`, which
+required the host to create and bind a context object before any call worked —
+useless for an application that simply calls `glBegin`. It is now part of the
+fixed-state build as host-free entry points, so one .so exports the whole desktop
+GL 1.1 call set the pipeline models.
+
+A `glBegin` block is transformed with the matrices current at `glBegin` (desktop
+GL semantics), so a completed batch is in clip space. It goes to a submitter the
+host installs:
+
+```c
+// mode, interleaved clip-space vertices, count, user; return non-zero on success
+int32_t submit(uint32_t mode, const Vertex* v, uint32_t count, void* user);
+proton_immediate_set_submitter(submit, user);   // NULL clears it
+```
+
+`Vertex` is `{ float position[4]; float color[4]; float tex_coord[4]; }`, and the
+pointer is borrowed for the call only.
+
+With **no submitter installed the batch is counted, not drawn**:
+`im_unsubmitted` in the log line, `proton_state_immediate_unsubmitted()`. That is
+deliberate — the layer can already tell you what it dropped, and the built-in
+uploader that draws these batches through the program's `proton_*` attributes is
+the next piece of work. A batch issued while a display list is compiling is
+refused for the same reason and marks that list partial.
 
 ### Reading the log
 
@@ -291,7 +320,9 @@ client-array binds; `program` is the bound program; `lists`/`list_calls`/
 were issued; `list_unsupported` counts `glBegin` batches replayed with no
 submission path; `lights`/`lighting`/`fog`/`alpha_test` show the shading state;
 `ignored_caps` counts desktop-only capabilities (for example `GL_TEXTURE_2D`)
-that were accepted instead of being forwarded as `GL_INVALID_ENUM`.
+that were accepted instead of being forwarded as `GL_INVALID_ENUM`;
+`im_begins`/`im_batches`/`im_vertices`/`im_unsubmitted` are immediate-mode
+begin/end blocks, completed batches, submitted vertices and batches nothing drew.
 
 A healthy capture for a real frame has non-zero `draws` and `flushes`, and
 `list_partial=0 list_unsupported=0`. Anything else is the signal to look at

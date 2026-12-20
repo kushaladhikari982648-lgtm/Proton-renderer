@@ -161,6 +161,9 @@ still missing, so the blocker stands.
    itself. The shipped nightly APK now compiles that pipeline **in and active**,
    prints a `proton:` diagnostics line with a runtime on/off switch, and the
    packaging check asserts the pipeline symbols are exported in both ABIs.
+   `glBegin`/`glEnd` immediate mode is part of that build too: one .so now exports
+   the whole desktop GL 1.1 call set the layer models, with completed batches
+   handed to a host-installed submitter (or counted when there is none).
    **Still missing:** an immediate-mode batch uploader (so `glBegin`
    blocks inside lists render), packing client arrays into buffers for drivers
    that refuse client memory, spot lights/attenuation and multi-texture,
