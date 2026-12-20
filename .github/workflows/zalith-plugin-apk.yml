@@ -50,13 +50,9 @@ jobs:
           set -o pipefail
           cargo test --workspace 2>&1 | tee /tmp/cargo-test.log || {
             ./.github/scripts/annotate-log.sh /tmp/cargo-test.log '^error(\[|:)' '^failures:' 'panicked at'
-            # Annotations are capped, so also publish the tail in the job summary.
-            {
-              echo '### `cargo test --workspace` failed'
-              echo '```'
-              tail -c 6000 /tmp/cargo-test.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            # Runner log storage is not always reachable, so annotate the tail too.
+            tail -25 /tmp/cargo-test.log > /tmp/cargo-tail.log
+            ./.github/scripts/annotate-log.sh /tmp/cargo-tail.log '.*'
             exit 1
           }
 
