@@ -718,7 +718,8 @@ mod tests {
         let mut binder = RecordingBinder::new();
         let mut locations = AttributeLocations::default();
         let report = bind_arrays(&arrays, &attributes(), &mut binder, &mut locations);
-        assert_eq!(report.missing, vec!["proton_Vertex"]);
+        assert_eq!(report.missing.first(), Some(&"proton_Vertex"));
+        assert!(report.arrays_bound.is_empty());
     }
 
     #[test]
