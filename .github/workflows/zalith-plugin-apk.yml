@@ -48,6 +48,23 @@ jobs:
       - name: Test Rust workspace
         run: ./.github/scripts/ci-run.sh cargo test --workspace
 
+      - name: GLSL translator unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib glsl:: 2>&1 | tee /tmp/glsl-tests.log
+          result=$(grep -E '^test result:' /tmp/glsl-tests.log | head -1)
+          echo "::notice::GLSL translator: $result"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/glsl-tests.log
+
+      - name: Print translated medium shaders for inspection
+        run: |
+          set -o pipefail
+          cargo run -q -p proton-compat --example glsl_dump 2>&1 | tee /tmp/glsl-dump.log
+          head -70 /tmp/glsl-dump.log | while IFS= read -r line; do
+            line=${line//'%'/'%25'}
+            echo "::notice::${line}"
+          done
+
       - name: Test experimental legacy ABI
         run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
 
