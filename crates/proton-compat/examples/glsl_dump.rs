@@ -5,7 +5,9 @@
 //! cargo run -p proton-compat --example glsl_dump
 //! ```
 
-use proton_compat::glsl::{translate, Stage};
+// The library target is `proton_renderer` even though the package is
+// `proton-compat`; examples link against the library name.
+use proton_renderer::glsl::{translate, Stage};
 
 const VERTEX: &str = r#"#version 120
 attribute vec3 aPadding; // unused legacy attribute
