@@ -545,9 +545,12 @@ mod tests {
         assert_eq!(queries.get(), 3, "a cached program is not re-queried");
 
         // A different program is queried again.
-        let other = resolve_cached(12, |_| 1);
-        assert_eq!(other.len(), 3);
-        assert_eq!(queries.get(), 6);
+        let other = resolve_cached(12, |_| {
+            queries.set(queries.get() + 1);
+            1
+        });
+        assert_eq!(other.len(), 3, "this program has every attribute");
+        assert_eq!(queries.get(), 6, "a new program re-queries all three names");
         invalidate_locations();
     }
 }
