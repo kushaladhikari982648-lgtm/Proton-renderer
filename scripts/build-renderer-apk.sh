@@ -16,7 +16,7 @@ assets=android-renderer/app/src/main/assets
 mkdir -p "$assets"
 
 node web/tools/bundle.mjs --build "$build_id" --out "$assets/index.html"
-gradle -p android-renderer --no-daemon :app:assembleDebug
+gradle -p android-renderer --no-daemon --stacktrace :app:assembleDebug
 
 apk=android-renderer/app/build/outputs/apk/debug/app-debug.apk
 mkdir -p artifacts

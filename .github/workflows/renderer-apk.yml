@@ -50,7 +50,17 @@ jobs:
       - name: Build renderer demo APK
         run: |
           export PROTON_BUILD="nightly-${GITHUB_SHA::7}"
-          ./.github/scripts/ci-run.sh ./scripts/build-renderer-apk.sh
+          set -o pipefail
+          ./scripts/build-renderer-apk.sh 2>&1 | tee /tmp/apk-build.log
+          grep -E "BUILD SUCCESSFUL|^FAILURE" /tmp/apk-build.log
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-build-log
+          path: /tmp/apk-build.log
+          if-no-files-found: warn
 
       - name: Verify APK signature and bundled asset
         run: |
