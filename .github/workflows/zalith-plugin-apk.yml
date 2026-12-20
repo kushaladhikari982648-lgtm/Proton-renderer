@@ -113,7 +113,7 @@ jobs:
       - name: Lighting, fog, alpha-test and fixed-shader unit tests
         run: |
           set -o pipefail
-          for suite in lighting:: fog:: alpha_test:: fixed_shader:: state_report::; do
+          for suite in lighting:: fog:: alpha_test:: fixed_shader::; do
             log="/tmp/state3-${suite%%::*}-tests.log"
             cargo test -p proton-compat --lib "$suite" 2>&1 | tee "$log" || {
               ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' 'panicked at'
@@ -122,24 +122,18 @@ jobs:
             echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"
             grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"
           done
-      - name: Lighting, fog and alpha-test entry-point tests
+      - name: Fixed-state feature suites (lists, pipeline, diagnostics)
         run: |
           set -o pipefail
-          cargo test -p proton-compat --features experimental-fixed-state --lib pipeline_entry:: 2>&1 | tee /tmp/pipeline-entry-tests.log || {
-            ./.github/scripts/annotate-log.sh /tmp/pipeline-entry-tests.log '^error(\[|:)' '^failures:' 'panicked at'
-            exit 1
-          }
-          echo "::notice::Pipeline entry points: $(grep -E '^test result:' /tmp/pipeline-entry-tests.log | head -1)"
-          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/pipeline-entry-tests.log
-      - name: Display-list entry-point tests
-        run: |
-          set -o pipefail
-          cargo test -p proton-compat --features experimental-fixed-state --lib list_entry:: 2>&1 | tee /tmp/list-entry-tests.log || {
-            ./.github/scripts/annotate-log.sh /tmp/list-entry-tests.log '^error(\[|:)' 'panicked at'
-            exit 1
-          }
-          echo "::notice::Display-list entry points: $(grep -E '^test result:' /tmp/list-entry-tests.log | head -1)"
-          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-entry-tests.log
+          for suite in list_entry:: pipeline_entry:: state_report::; do
+            log="/tmp/ff-${suite%%::*}-tests.log"
+            cargo test -p proton-compat --features experimental-fixed-state --lib "$suite" 2>&1 | tee "$log" || {
+              ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' '^failures:' 'panicked at'
+              exit 1
+            }
+            echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"
+            grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
 
       - name: Draw-path interception unit tests
         run: |
