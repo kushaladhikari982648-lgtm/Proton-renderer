@@ -267,7 +267,7 @@ function frame(now) {
   }
 
   // Spread chunk generation/meshing over frames but keep each frame bounded.
-  world.update(player.x, player.z, { generationBudget: 2, meshBudget: 2, maxMs: 7 });
+  world.update(player.x, player.z, { generationBudget: 6, meshBudget: 4, maxMs: 9 });
 
   const eyeBlock = world.getBlock(
     Math.floor(player.x),
