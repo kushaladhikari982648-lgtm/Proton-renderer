@@ -26,7 +26,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::display_list::{DisplayLists, ListError, ListExecutor, ListOp, ListStats};
 use crate::fixed_state::with_current;
@@ -61,14 +60,22 @@ thread_local! {
     static EXECUTE_WHILE_COMPILING: Cell<bool> = Cell::new(false);
     /// Draw-path and uncaptured counters when the open list started compiling.
     static RECORD_START: Cell<Option<(u32, u64)>> = Cell::new(None);
+    /// Commands seen while compiling that a list cannot store. Lists belong to
+    /// one context on one thread, so these counters are thread-local too: a
+    /// process-wide counter would mix two contexts' compilations together.
+    static UNCAPTURED: Cell<u64> = Cell::new(0);
+    /// Lists compiled while such commands were seen.
+    static PARTIAL_LISTS: Cell<u64> = Cell::new(0);
+    /// `glBegin`/`glEnd` batches replayed without a submission path.
+    static UNSUPPORTED_DRAWS: Cell<u64> = Cell::new(0);
 }
 
-/// Commands seen while compiling that a list cannot store.
-static UNCAPTURED: AtomicU64 = AtomicU64::new(0);
-/// Lists compiled while such commands were seen.
-static PARTIAL_LISTS: AtomicU64 = AtomicU64::new(0);
-/// `glBegin`/`glEnd` batches replayed without a submission path.
-static UNSUPPORTED_DRAWS: AtomicU64 = AtomicU64::new(0);
+fn uncaptured() -> u64 { UNCAPTURED.with(Cell::get) }
+fn add_uncaptured() { UNCAPTURED.with(|cell| cell.set(cell.get() + 1)); }
+fn partial_lists() -> u64 { PARTIAL_LISTS.with(Cell::get) }
+fn add_partial_list() { PARTIAL_LISTS.with(|cell| cell.set(cell.get() + 1)); }
+fn unsupported_draws() -> u64 { UNSUPPORTED_DRAWS.with(Cell::get) }
+fn add_unsupported_draw() { UNSUPPORTED_DRAWS.with(|cell| cell.set(cell.get() + 1)); }
 
 /// Run `apply` against this thread's display lists.
 pub fn with_lists<R>(apply: impl FnOnce(&mut DisplayLists) -> R) -> R {
@@ -92,7 +99,7 @@ pub fn record(op: ListOp) -> bool {
 /// compiled this marks the list as partial.
 pub fn note_uncaptured() {
     if is_compiling() {
-        UNCAPTURED.fetch_add(1, Ordering::Relaxed);
+        add_uncaptured();
     }
 }
 
@@ -111,9 +118,9 @@ pub fn reset() {
     with_lists(|lists| lists.reset());
     EXECUTE_WHILE_COMPILING.with(|flag| flag.set(false));
     RECORD_START.with(|slot| slot.set(None));
-    UNCAPTURED.store(0, Ordering::Relaxed);
-    PARTIAL_LISTS.store(0, Ordering::Relaxed);
-    UNSUPPORTED_DRAWS.store(0, Ordering::Relaxed);
+    UNCAPTURED.with(|cell| cell.set(0));
+    PARTIAL_LISTS.with(|cell| cell.set(0));
+    UNSUPPORTED_DRAWS.with(|cell| cell.set(0));
 }
 
 fn report(error: ListError) {
@@ -226,7 +233,7 @@ impl ListExecutor for StateExecutor {
                 // caller sees `proton_state_list_unsupported` grow instead of
                 // wondering why geometry vanished.
                 self.unsupported_draws += 1;
-                UNSUPPORTED_DRAWS.fetch_add(1, Ordering::Relaxed);
+                add_unsupported_draw();
             }
             // Nested calls are resolved by the list owner before reaching the
             // executor.
@@ -286,7 +293,7 @@ pub extern "system" fn glNewList(list: u32, mode: u32) {
         Ok(()) => {
             EXECUTE_WHILE_COMPILING.with(|flag| flag.set(mode == GL_COMPILE_AND_EXECUTE));
             let draws = crate::draw_path::stats().draws;
-            let uncaptured = UNCAPTURED.load(Ordering::Relaxed);
+            let uncaptured = uncaptured();
             RECORD_START.with(|slot| slot.set(Some((draws, uncaptured))));
         }
         Err(error) => report(error),
@@ -310,9 +317,9 @@ pub extern "system" fn glEndList() {
     // cannot store, mean this one is partial.
     let (draws_at_start, uncaptured_at_start) = RECORD_START.with(Cell::take).unwrap_or((0, 0));
     let draws_now = crate::draw_path::stats().draws;
-    let uncaptured_now = UNCAPTURED.load(Ordering::Relaxed);
+    let uncaptured_now = uncaptured();
     if draws_now != draws_at_start || uncaptured_now != uncaptured_at_start {
-        PARTIAL_LISTS.fetch_add(1, Ordering::Relaxed);
+        add_partial_list();
     }
     EXECUTE_WHILE_COMPILING.with(|flag| flag.set(false));
 }
@@ -449,13 +456,13 @@ pub extern "system" fn proton_state_list_ops() -> u32 {
 /// Zero is the healthy value; anything else means the list is incomplete.
 #[no_mangle]
 pub extern "system" fn proton_state_list_partial() -> u32 {
-    PARTIAL_LISTS.load(Ordering::Relaxed) as u32
+    partial_lists() as u32
 }
 
 /// `glBegin`/`glEnd` batches replayed without a submission path.
 #[no_mangle]
 pub extern "system" fn proton_state_list_unsupported() -> u32 {
-    UNSUPPORTED_DRAWS.load(Ordering::Relaxed) as u32
+    unsupported_draws() as u32
 }
 
 /// Drop every list, as when the current context changes.
