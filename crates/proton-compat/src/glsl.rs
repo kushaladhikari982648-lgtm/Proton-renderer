@@ -478,7 +478,10 @@ fn compat_block(stage: Stage, compat: &Compat) -> String {
                 }
             }
             if compat.varyings {
+                // The same four declarations are emitted for the fragment stage;
+                // a fragment input without a vertex output is a link error.
                 out.push_str("out vec4 proton_Color;\n");
+                out.push_str("out vec4 proton_SecondaryColor;\n");
                 out.push_str("out vec4 proton_TexCoord[8];\n");
                 out.push_str("out float proton_FogFragCoord;\n");
             }
@@ -657,6 +660,28 @@ mod tests {
         assert!(fs.source.contains("uniform sampler2D uAtlas;"));
         assert!(fs.source.contains("vec4 shade(vec3 normal)"));
         assert!(fs.source.contains("discard;"));
+    }
+
+    /// Fragment inputs must be declared identically to vertex outputs.
+    #[test]
+    fn compatibility_varyings_match_between_stages() {
+        let vs = vertex("#version 120\nvoid main() { gl_TexCoord[0] = gl_MultiTexCoord0; }\n");
+        let fs = fragment("#version 120\nvoid main() { gl_FragColor = gl_Color * gl_TexCoord[0] + gl_SecondaryColor + gl_FogFragCoord; }\n");
+        for declaration in [
+            "vec4 proton_Color;",
+            "vec4 proton_SecondaryColor;",
+            "vec4 proton_TexCoord[8];",
+            "float proton_FogFragCoord;",
+        ] {
+            assert!(
+                vs.source.contains(&format!("out {declaration}")),
+                "vertex stage is missing out {declaration}"
+            );
+            assert!(
+                fs.source.contains(&format!("in {declaration}")),
+                "fragment stage is missing in {declaration}"
+            );
+        }
     }
 
     #[test]
