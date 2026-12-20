@@ -13,7 +13,9 @@ node tools/selfcheck.mjs
 node tools/render-shot.mjs      # writes docs/screenshots/*.png
 ```
 
-![Forest, beach and ocean](https://raw.githubusercontent.com/kushaladhikari982648-lgtm/Proton-renderer/main/docs/screenshots/terrain.png)
+![Forest, beach and ocean](../docs/screenshots/terrain.png)
+
+![Eye-level forest and coastline](../docs/screenshots/terrain-ground.png)
 
 ## Why this exists
 
@@ -89,13 +91,13 @@ frame time under budget.
 
 ## Measured performance
 
-Node 22, 2 vCPU sandbox, render distance 5 (81 meshed chunks, ~37k quads):
+Node 22, 2 vCPU sandbox, render distance 5 (81 meshed chunks, ~39k quads):
 
 | Resolution | Frame time | FPS | Triangles | Shaded pixels |
 | --- | --- | --- | --- | --- |
-| 480×270 | 8.3 ms | 121 | 11.6k | 108k |
-| 640×360 | 11.8 ms | 85 | 11.6k | 193k |
-| 960×540 | 22.2 ms | 45 | 11.6k | 433k |
+| 480×270 | 8.1 ms | 124 | 12.4k | 106k |
+| 640×360 | 11.7 ms | 86 | 12.4k | 188k |
+| 960×540 | 21.3 ms | 47 | 12.4k | 423k |
 
 Render distance 8 (197 meshed chunks, ~84k quads): 11.0 ms / 15.4 ms / 27.0 ms
 at the same resolutions. Building all 197 chunks synchronously takes ≈2.1 s; the

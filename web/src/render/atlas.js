@@ -60,9 +60,9 @@ function paintStone(p) {
 }
 
 function paintDirt(p) {
-  p.fill([124, 88, 58], 16);
-  p.speckle(24, [96, 66, 42], 12);
-  p.speckle(12, [148, 108, 72], 12);
+  p.fill([134, 96, 62], 16);
+  p.speckle(24, [106, 74, 48], 12);
+  p.speckle(12, [158, 118, 78], 12);
 }
 
 function paintGrassTop(p) {
@@ -73,11 +73,19 @@ function paintGrassTop(p) {
 
 function paintGrassSide(p) {
   paintDirt(p);
+  // A thicker, jagged grass fringe reads much better at a distance than a
+  // single-pixel green line.
   for (let x = 0; x < TILE_SIZE; x++) {
-    const depth = 3 + Math.floor(p.noise(x, 0) * 3);
+    const depth = 5 + Math.floor(p.noise(x, 0) * 3);
     for (let y = 0; y < depth; y++) {
-      const n = (p.noise(x, y) - 0.5) * 24;
+      const n = (p.noise(x, y) - 0.5) * 26;
       p.set(x, y, 98 + n, 158 + n, 62 + n);
+    }
+    // Sparse blades hanging below the fringe.
+    if (p.noise(x, 9) < 0.35) {
+      const y = 5 + Math.floor(p.noise(x, 2) * 3);
+      const n = (p.noise(x, y) - 0.5) * 22;
+      p.set(x, y, 92 + n, 148 + n, 58 + n);
     }
   }
 }

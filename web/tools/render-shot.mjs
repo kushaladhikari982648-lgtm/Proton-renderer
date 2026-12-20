@@ -13,7 +13,8 @@ import { buildAtlas } from '../src/render/atlas.js';
 import { SoftwareRenderer } from '../src/render/rasterizer.js';
 import { encodePNG, hashPixels } from '../src/render/png.js';
 import { VoxelWorld } from '../src/world/world.js';
-import { CHUNK_SIZE, SEA_LEVEL, findSpawn } from '../src/world/terrain.js';
+import { AIR } from '../src/world/blocks.js';
+import { CHUNK_SIZE, SEA_LEVEL, findSpawn, columnInfo } from '../src/world/terrain.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -61,10 +62,66 @@ const renderer = new SoftwareRenderer(args.width, args.height);
 const scene = { chunks: world.sceneChunks(args.dist), atlas };
 const stats = renderer.render(scene, camera, fog);
 
+// Eye-height shot: stand at the spawn and look toward the nearest open water, so
+// the frame shows beach, forest and ocean instead of the inside of a canopy.
+function yawTowardWater(x, z, seed) {
+  for (let r = 8; r <= 64; r += 4) {
+    for (let a = 0; a < 16; a++) {
+      const angle = (a / 16) * Math.PI * 2;
+      const tx = x + Math.cos(angle) * r;
+      const tz = z + Math.sin(angle) * r;
+      if (columnInfo(tx, tz, seed).height <= SEA_LEVEL) {
+        const dx = tx - x;
+        const dz = tz - z;
+        return Math.atan2(-dx, -dz);
+      }
+    }
+  }
+  return 0;
+}
+
+// Standing room matters: the spawn can be under a canopy, which would fill the
+// frame with leaves. Walk outwards until a column has three blocks of headroom.
+function findOpenGround(cx, cz) {
+  for (let r = 0; r <= 28; r++) {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        const x = cx + dx;
+        const z = cz + dz;
+        const y = world.surfaceHeight(x, z);
+        if (y <= SEA_LEVEL) continue;
+        // Require headroom and no foliage in the immediate surroundings, so the
+        // view is not filled by the canopy of a tree we are standing under.
+        let clear = true;
+        for (let ddz = -3; ddz <= 3 && clear; ddz++) {
+          for (let ddx = -3; ddx <= 3 && clear; ddx++) {
+            for (let k = 1; k <= 3 && clear; k++) {
+              if (world.getBlock(x + ddx, y + k, z + ddz) !== AIR) clear = false;
+            }
+          }
+        }
+        if (clear) return { x, y, z };
+      }
+    }
+  }
+  return { x: cx, y: world.surfaceHeight(cx, cz), z: cz };
+}
+
+const stand = findOpenGround(spawn.x, spawn.z);
+const ground = {
+  x: stand.x + 0.5,
+  y: stand.y + 1.7,
+  z: stand.z + 0.5,
+  yaw: yawTowardWater(stand.x, stand.z, args.seed),
+  pitch: -0.05,
+  fov: (72 * Math.PI) / 180,
+};
+
 mkdirSync(args.out, { recursive: true });
 const shots = [
   ['terrain.png', camera],
-  ['terrain-low.png', { ...camera, y: Math.max(surface + 2.6, SEA_LEVEL + 3), pitch: -0.06 }],
+  ['terrain-ground.png', ground],
   ['terrain-air.png', { ...camera, y: camera.y + 26, pitch: -0.45 }],
 ];
 

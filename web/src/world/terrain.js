@@ -168,13 +168,20 @@ function placeTrees(blocks, cx, cz, seed) {
 
       for (let y = height + 1; y <= height + trunkHeight; y++) setLocal(wx, y, wz, LOG, true);
 
+      // Spherical canopy: trim cells outside a radius so trees read as round
+      // rather than as stacked cubes.
+      // Each canopy layer is a disc: radius 2 in the middle bands and radius 1 at
+      // the top and bottom. The centre column is always filled so the top of the
+      // trunk is never exposed, and corners are trimmed for a rounded silhouette.
       for (let dy = -2; dy <= 2; dy++) {
-        const radius = dy === 2 || dy === -2 ? 1 : 2;
+        const radius = Math.abs(dy) === 2 ? 1 : 2;
+        const limit = radius * radius + 0.5;
         for (let ddz = -radius; ddz <= radius; ddz++) {
           for (let ddx = -radius; ddx <= radius; ddx++) {
             if (ddx === 0 && ddz === 0 && dy < 1) continue; // keep the trunk visible
+            if (ddx * ddx + ddz * ddz > limit) continue;
             if (Math.abs(ddx) === radius && Math.abs(ddz) === radius
-              && rand3(wx + ddx, canopyY + dy, wz + ddz, seed) < 0.55) continue;
+              && rand3(wx + ddx, canopyY + dy, wz + ddz, seed) < 0.4) continue;
             setLocal(wx + ddx, canopyY + dy, wz + ddz, LEAVES, false);
           }
         }

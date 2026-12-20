@@ -13,7 +13,7 @@ import { VoxelWorld } from '../world/world.js';
 export const SELF_TEST_SEED = 424242;
 export const SELF_TEST_WIDTH = 160;
 export const SELF_TEST_HEIGHT = 90;
-export const SELF_TEST_HASH = 'ad2953c5';
+export const SELF_TEST_HASH = '634211e7';
 
 /** Run the deterministic self-test and return the hash plus render stats. */
 export function runDeterministicTest() {
