@@ -1,4 +1,18 @@
-# Prototype world-rendering integration
+# Renderer integration
+
+There are two renderers in this repository.
+
+## 1. Runnable CPU renderer (`web/`)
+
+The renderer you can run, test and measure today. It lives in `web/` and needs
+only Node 20+: `cd web && npm start`, then `npm test` for the 69-test suite.
+See [web/README.md](../web/README.md) for the architecture and limitations.
+
+The rest of this document describes the Rust/GLES host API, which is a separate,
+unverified path.
+
+## 2. Rust / GLES host API
+
 
 This is a host-driven GLES rendering path, not a Minecraft launcher integration.
 See `crates/proton-gl/examples/egl_smoke.rs` for a compiled, offscreen example
