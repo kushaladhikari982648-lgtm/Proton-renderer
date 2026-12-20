@@ -25,3 +25,10 @@ npm-debug.log*
 .DS_Store
 .idea/
 .vscode/
+
+# Generated renderer bundle / demo APK assets
+web/dist/
+android-renderer/app/src/main/assets/index.html
+android-renderer/.gradle/
+android-renderer/app/build/
+artifacts/

@@ -7,97 +7,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-class FakeClassList {
-  constructor() { this.set = new Set(); }
-  add(name) { this.set.add(name); }
-  remove(name) { this.set.delete(name); }
-  toggle(name, force) {
-    const on = force ?? !this.set.has(name);
-    if (on) this.set.add(name); else this.set.delete(name);
-    return on;
-  }
-  contains(name) { return this.set.has(name); }
-}
-
-function fakeElement(id) {
-  const listeners = new Map();
-  return {
-    id,
-    textContent: '',
-    style: {},
-    classList: new FakeClassList(),
-    addEventListener(type, fn) { listeners.set(type, fn); },
-    removeEventListener() {},
-    dispatch(type, event) { listeners.get(type)?.(event ?? {}); },
-    requestPointerLock() { globalThis.document.pointerLockElement = this; },
-    getBoundingClientRect() { return { width: 800, height: 600, left: 0, top: 0 }; },
-  };
-}
-
-function makeContext() {
-  return {
-    createImageData(width, height) {
-      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
-    },
-    putImageData() {},
-    clearRect() {},
-    drawImage() {},
-    fillRect() {},
-    imageSmoothingEnabled: false,
-  };
-}
-
-function installDom() {
-  const elements = new Map();
-  const canvas = fakeElement('viewport');
-  canvas.width = 0;
-  canvas.height = 0;
-  canvas.getContext = () => makeContext();
-  elements.set('viewport', canvas);
-
-  for (const id of [
-    'fps', 'frame', 'res', 'scale', 'chunks', 'quads', 'tris', 'pixels', 'pos',
-    'biome', 'mode', 'target', 'selftest', 'help', 'hud', 'start', 'overlay',
-  ]) {
-    elements.set(id, fakeElement(id));
-  }
-
-  const document = {
-    getElementById: (id) => elements.get(id) ?? null,
-    addEventListener() {},
-    pointerLockElement: null,
-  };
-
-  const frames = [];
-  const sandbox = {
-    document,
-    window: {
-      innerWidth: 800,
-      innerHeight: 600,
-      devicePixelRatio: 1,
-      addEventListener() {},
-      requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
-      setTimeout: () => 0,
-    },
-    requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
-    fetch: async () => ({ ok: false, json: async () => ({}) }),
-  };
-
-  const originals = {};
-  for (const [key, value] of Object.entries(sandbox)) {
-    originals[key] = globalThis[key];
-    globalThis[key] = value;
-  }
-  return { frames, canvas, elements, restore: () => {
-    for (const [key, value] of Object.entries(originals)) {
-      if (value === undefined) delete globalThis[key];
-      else globalThis[key] = value;
-    }
-  } };
-}
+import { createDomSandbox } from './helpers/dom-shim.mjs';
 
 test('the browser entry point boots and renders frames', async () => {
-  const dom = installDom();
+  const dom = createDomSandbox();
+  const restore = dom.install();
   try {
     // Importing the module runs the whole bootstrap: world creation, spawn
     // search, renderer allocation and the first requestAnimationFrame.
@@ -130,6 +44,6 @@ test('the browser entry point boots and renders frames', async () => {
     dom.elements.get('start').dispatch('click');
     assert.ok(dom.elements.get('overlay').classList.contains('hidden'));
   } finally {
-    dom.restore();
+    restore();
   }
 });

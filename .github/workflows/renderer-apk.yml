@@ -1,0 +1,89 @@
+name: Renderer demo APK (downloadable)
+
+# Bundles the web renderer into the standalone Android app and publishes a
+# downloadable pre-release APK. This is the *working* renderer running on the
+# device — not a launcher GL plugin (see zalith-plugin-apk.yml for that).
+
+on:
+  push:
+    branches: [arena/46e9412f-proton-renderer]
+    paths:
+      - 'web/**'
+      - 'android-renderer/**'
+      - 'scripts/build-renderer-apk.sh'
+      - '.github/workflows/renderer-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Renderer tests
+        working-directory: web
+        run: |
+          npm test
+          node tools/selfcheck.mjs
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        run: ./.github/scripts/ci-run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+
+      - name: Build renderer demo APK
+        run: |
+          export PROTON_BUILD="nightly-${GITHUB_SHA::7}"
+          ./.github/scripts/ci-run.sh ./scripts/build-renderer-apk.sh
+
+      - name: Verify APK signature and bundled asset
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose artifacts/Proton-Renderer-demo.apk
+          unzip -l artifacts/Proton-Renderer-demo.apk | grep assets/index.html
+          unzip -p artifacts/Proton-Renderer-demo.apk assets/index.html | grep -q "PROTON_BUILD"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-renderer-demo-apk
+          path: |
+            artifacts/Proton-Renderer-demo.apk
+            artifacts/Proton-Renderer-demo.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish downloadable pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: renderer-apk-nightly
+          name: Proton Renderer — Android demo APK (nightly)
+          prerelease: true
+          fail_on_unmatched_files: true
+          body: |
+            The complete CPU voxel renderer packaged as a standalone Android app.
+
+            Install and open it: left stick moves, drag to look, ⛏ break, ▣ place,
+            ✈ fly, ▲▼ up/down. No permissions, no network, no Minecraft required.
+
+            This is the renderer itself. It is **not** a launcher GL plugin — see the
+            `zalith-plugin-nightly` release for that artifact.
+
+            Build `nightly-${{ github.sha }}` — [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+          files: |
+            artifacts/Proton-Renderer-demo.apk
+            artifacts/Proton-Renderer-demo.apk.sha256

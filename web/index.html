@@ -10,7 +10,7 @@
 <canvas id="viewport"></canvas>
 
 <div id="hud" class="panel">
-  <div class="row title"><strong>Proton Renderer</strong><span id="selftest" class="badge">self-test …</span></div>
+  <div class="row title"><strong>Proton Renderer</strong><span id="build" class="badge build">dev</span><span id="selftest" class="badge">self-test …</span></div>
   <div class="row"><span>FPS</span><b id="fps">–</b><span>frame</span><b id="frame">–</b></div>
   <div class="row"><span>resolution</span><b id="res">–</b><span>scale</span><b id="scale">–</b></div>
   <div class="row"><span>chunks</span><b id="chunks">–</b><span>quads</span><b id="quads">–</b></div>
@@ -39,6 +39,8 @@
     <button id="start">Enter world</button>
   </div>
 </div>
+
+<div id="touch" class="hidden"></div>
 
 <script type="module" src="src/app/main.js"></script>
 </body>

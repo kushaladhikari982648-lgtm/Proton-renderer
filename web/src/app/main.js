@@ -9,6 +9,7 @@ import {
   AIR, STONE, DIRT, GRASS, SAND, LOG, PLANKS, COBBLE, LEAVES, WATER, SNOW,
 } from '../world/blocks.js';
 import { CHUNK_SIZE, findSpawn } from '../world/terrain.js';
+import { createTouchControls, isTouchDevice } from './touch.js';
 
 const PALETTE = [STONE, DIRT, GRASS, SAND, LOG, PLANKS, COBBLE, LEAVES];
 const BLOCK_NAMES = {
@@ -34,6 +35,7 @@ const hud = {
   target: document.getElementById('target'),
   selftest: document.getElementById('selftest'),
   help: document.getElementById('help'),
+  build: document.getElementById('build'),
   hudPanel: document.getElementById('hud'),
 };
 const overlay = document.getElementById('overlay');
@@ -137,23 +139,31 @@ window.addEventListener('keyup', (event) => {
   }
 });
 
-canvas.addEventListener('mousedown', (event) => {
-  if (document.pointerLockElement !== canvas) {
-    canvas.requestPointerLock();
-    return;
-  }
+function breakBlock() {
   const hit = player.pick(world, 6);
   if (!hit) return;
-  if (event.button === 0) {
-    world.setBlock(hit.x, hit.y, hit.z, AIR);
-  } else if (event.button === 2) {
-    const px = hit.x + hit.normal[0];
-    const py = hit.y + hit.normal[1];
-    const pz = hit.z + hit.normal[2];
-    if (world.getBlock(px, py, pz) === AIR && !blockedByPlayer(px, py, pz)) {
-      world.setBlock(px, py, pz, selectedBlock);
-    }
+  world.setBlock(hit.x, hit.y, hit.z, AIR);
+}
+
+function placeBlock() {
+  const hit = player.pick(world, 6);
+  if (!hit) return;
+  const px = hit.x + hit.normal[0];
+  const py = hit.y + hit.normal[1];
+  const pz = hit.z + hit.normal[2];
+  if (world.getBlock(px, py, pz) === AIR && !blockedByPlayer(px, py, pz)) {
+    world.setBlock(px, py, pz, selectedBlock);
   }
+}
+
+canvas.addEventListener('mousedown', (event) => {
+  if (document.pointerLockElement !== canvas) {
+    // Pointer lock is unsupported on touch devices; ignore the rejection there.
+    canvas.requestPointerLock()?.catch?.(() => {});
+    return;
+  }
+  if (event.button === 0) breakBlock();
+  else if (event.button === 2) placeBlock();
 });
 
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -176,9 +186,28 @@ window.addEventListener('resize', () => {
   resizeCanvas();
 });
 
+const touchMode = isTouchDevice();
+
 startButton.addEventListener('click', () => {
   overlay.classList.add('hidden');
-  canvas.requestPointerLock();
+  if (touchMode) {
+    createTouchControls({
+      root: document.getElementById('touch'),
+      canvas,
+      player,
+      input,
+      handlers: {
+        breakBlock,
+        placeBlock,
+        toggleFly() {
+          player.flying = !player.flying;
+          input.up = input.down = false;
+        },
+      },
+    });
+    return;
+  }
+  canvas.requestPointerLock()?.catch?.(() => {});
 });
 
 function setRenderDistance(distance) {
@@ -314,6 +343,16 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+if (hud.build) {
+  const build = globalThis.PROTON_BUILD ?? 'dev';
+  hud.build.textContent = build;
+  hud.build.title = `Proton renderer build ${build}`;
+}
+
+if (touchMode && hud.help) {
+  hud.help.textContent = 'stick: move · drag: look · ⛏ break · ▣ place · ✈ fly · ▲▼ up/down';
+}
+
 function updateHud() {
   const worldStats = world.stats();
   const target = player.pick(world, 6);
@@ -332,6 +371,11 @@ function updateHud() {
   hud.target.textContent = target
     ? `${BLOCK_NAMES[target.id] ?? target.id} @ ${target.x},${target.y},${target.z}`
     : '—';
+}
+
+// Debug handle for tests and on-device inspection (opt-in, never in normal use).
+if (globalThis.PROTON_DEBUG) {
+  globalThis.__proton = { player, input, world, renderer, frame, breakBlock, placeBlock };
 }
 
 // ------------------------------------------------------------ self-test ------
