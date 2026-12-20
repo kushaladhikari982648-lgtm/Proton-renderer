@@ -268,12 +268,15 @@ mod tests {
     fn matrices_and_arrays_reach_the_program() {
         let mut sink = RecordingSink::new()
             .with_uniform("proton_ModelViewMatrix", 3)
-            .with_uniform("proton_TextureMatrix", 7);
+            .with_uniform("proton_TextureMatrix", 7)
+            .with_attrib("proton_ColorIn", 4);
         let mut cache = ProgramCache::new();
         let plan = plan_with_state();
 
         let report = upload_plan(&plan, &mut sink, &mut cache);
         assert_eq!(report.uniforms_uploaded, 2);
+        assert_eq!(report.missing_uniforms, Vec::<&str>::new());
+        assert_eq!(report.missing_attributes, Vec::<&str>::new());
         assert!(report.is_clean());
 
         assert_eq!(
