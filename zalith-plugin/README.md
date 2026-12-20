@@ -246,6 +246,45 @@ rather than thread-local state, and enabling translation in the shipped APK. So 
 draw now flushes correct state into correct uniforms, but the geometry path is
 still the host's own vertex data.
 
+## Display lists (`proton-compat::display_list`, `list_entry`)
+
+GLES has no display lists, and Minecraft 1.12.2 uses them constantly, so the
+layer owns them. A list stores *translated* operations — `Translate`, `Rotate`,
+`Enable`, `BindTexture`, … — rather than raw GL calls. That is what makes replay
+work: a stored `Multiply` re-derives and re-uploads the compatibility uniforms on
+the GLES side, where a captured `glMultMatrixf` would have been a no-op.
+
+`glGenLists` hands out one contiguous name block, names are callable only after
+`glEndList`, `glCallList(0)` and empty lists do nothing, and a list that calls
+itself (directly or through another list) is refused with
+`GL_INVALID_OPERATION`. `glCallLists` decodes byte, short, int, float and the
+packed `GL_2/3/4_BYTES` name encodings and applies `glListBase`.
+
+Recording follows the same switch as flushing: when the fixed-function pipeline
+is off, `glNewList`/`glEndList` are accepted but nothing is captured, so the layer
+never half-emulates a list. While a list compiles, the state entry points store
+their operation and skip execution (`GL_COMPILE`); `GL_COMPILE_AND_EXECUTE`
+stores and executes.
+
+Replay applies transform/attribute state to `fixed_state` and forwards raster
+state (`glEnable`, `glDisable`, `glBindTexture`, `glActiveTexture`) to GLES.
+
+**Honesty counters** — a list is only as good as what it captured:
+
+- `proton_state_list_partial()` — lists compiled while commands the recorder
+  cannot store were issued (client array pointers and capability switches today,
+  or a draw that happened with the list open). Zero is healthy; anything else
+  means that list is incomplete.
+- `proton_state_list_unsupported()` — `glBegin`/`glEnd` batches replayed without
+  a submission path. There is no immediate-mode uploader yet, so these are
+  counted instead of being silently dropped.
+- `proton_state_lists()`, `proton_state_list_calls()`, `proton_state_list_ops()`
+  — compiled lists, executions and applied operations.
+
+A list full of `glBegin`/`glVertex` blocks therefore does **not** render yet; it
+compiles, replays its state, and reports the batches it could not submit. That
+gap closes when the immediate-mode uploader lands.
+
 ## Client arrays (`proton-compat::client_arrays`)
 
 Desktop GL describes geometry in client memory; GLES wants attributes. This
