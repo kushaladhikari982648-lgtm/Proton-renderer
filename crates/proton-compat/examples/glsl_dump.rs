@@ -65,8 +65,17 @@ fn dump(name: &str, source: &str, stage: Stage) {
 }
 
 fn main() {
-    dump("vertex", VERTEX, Stage::Vertex);
-    dump("fragment", FRAGMENT, Stage::Fragment);
-    // Outside the supported subset: callers submit the original source instead.
-    dump("rejected", "#version 330 core\nvoid main() {}\n", Stage::Vertex);
+    // Optional stage filter: `glsl_dump vertex` prints only that shader.
+    let filter = std::env::args().nth(1);
+    let wanted = |name: &str| filter.as_deref().map_or(true, |value| value == name);
+    if wanted("vertex") {
+        dump("vertex", VERTEX, Stage::Vertex);
+    }
+    if wanted("fragment") {
+        dump("fragment", FRAGMENT, Stage::Fragment);
+    }
+    if wanted("rejected") {
+        // Outside the supported subset: callers submit the original source instead.
+        dump("rejected", "#version 330 core\nvoid main() {}\n", Stage::Vertex);
+    }
 }

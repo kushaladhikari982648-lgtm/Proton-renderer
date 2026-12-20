@@ -61,14 +61,23 @@ jobs:
           echo "::notice::GLSL translator: $result"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/glsl-tests.log
 
-      - name: Print translated medium shaders for inspection
+      - name: Translated vertex shader (medium, legacy 1.20)
         run: |
-          set -o pipefail
-          cargo run -q -p proton-compat --example glsl_dump 2>&1 | tee /tmp/glsl-dump.log
-          head -70 /tmp/glsl-dump.log | while IFS= read -r line; do
-            line=${line//'%'/'%25'}
-            echo "::notice::${line}"
-          done
+          cargo run -q -p proton-compat --example glsl_dump -- vertex 2>&1 \
+            | grep -E "proton_|gl_Position|texture\(|^#version|^out |^in |compat:" \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
+
+      - name: Translated fragment shader (medium, fog + 2 samplers + discard)
+        run: |
+          cargo run -q -p proton-compat --example glsl_dump -- fragment 2>&1 \
+            | grep -E "proton_|texture\(|^#version|^out |^in |compat:" \
+            | head -10 | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                echo "::notice::${line}"
+              done
 
       - name: Test experimental legacy ABI
         run: ./.github/scripts/ci-run.sh cargo test -p proton-compat --features experimental-legacy-ffi
