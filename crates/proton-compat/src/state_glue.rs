@@ -29,8 +29,10 @@ pub trait UniformSink {
     fn get_attrib_location(&mut self, name: &str) -> Option<u32>;
     fn uniform_matrix4fv(&mut self, location: i32, count: usize, values: &[f32]);
     fn uniform_matrix3fv(&mut self, location: i32, count: usize, values: &[f32]);
+    /// Upload `values.len() / 4` consecutive `vec4`s, starting at `location`.
     fn uniform4fv(&mut self, location: i32, values: &[f32]);
     fn uniform1f(&mut self, location: i32, value: f32);
+    fn uniform1i(&mut self, location: i32, value: i32);
     /// `glVertexAttrib4f`, for values that come from current state.
     fn vertex_attrib4f(&mut self, index: u32, values: &[f32]);
 }
@@ -142,7 +144,15 @@ pub fn upload_plan(
             }
             UniformValue::Mat3(values) => sink.uniform_matrix3fv(location, 1, values),
             UniformValue::Vec4(values) => sink.uniform4fv(location, values),
+            UniformValue::Vec4Array(vectors) => {
+                let mut flat = Vec::with_capacity(vectors.len() * 4);
+                for vector in vectors {
+                    flat.extend_from_slice(vector);
+                }
+                sink.uniform4fv(location, &flat);
+            }
             UniformValue::Float(value) => sink.uniform1f(location, *value),
+            UniformValue::Int(value) => sink.uniform1i(location, *value),
         }
         report.uniforms_uploaded += 1;
     }
@@ -176,7 +186,9 @@ pub fn attribute_index(
     cache.attrib_location(sink, binding.name)
 }
 
-/// Every compatibility uniform a translated shader can declare.
+/// Every compatibility uniform the matrix/attribute half of a translated shader
+/// can declare. The lighting, fog and alpha-test uniforms of the fixed-function
+/// shader live in `lighting`, `fog` and `alpha_test`.
 pub const COMPAT_UNIFORMS: [&str; 5] = [
     "proton_ModelViewMatrix",
     "proton_ProjectionMatrix",
@@ -241,13 +253,23 @@ impl UniformSink for GlSink {
     }
 
     fn uniform4fv(&mut self, location: i32, values: &[f32]) {
-        // SAFETY: values holds four floats from the plan.
-        unsafe { crate::glUniform4fv(location, 1, values.as_ptr()) }
+        // A vec4 array arrives flattened: one element per four floats.
+        let count = values.len() / 4;
+        if count == 0 {
+            return;
+        }
+        // SAFETY: values holds exactly count * 4 floats from the plan.
+        unsafe { crate::glUniform4fv(location, count as i32, values.as_ptr()) }
     }
 
     fn uniform1f(&mut self, location: i32, value: f32) {
         // SAFETY: a GLES context must be current.
         unsafe { crate::glUniform1f(location, value) }
+    }
+
+    fn uniform1i(&mut self, location: i32, value: i32) {
+        // SAFETY: a GLES context must be current.
+        unsafe { crate::glUniform1i(location, value) }
     }
 
     fn vertex_attrib4f(&mut self, index: u32, values: &[f32]) {
@@ -303,6 +325,7 @@ mod tests {
         Matrix3 { location: i32, values: Vec<f32> },
         Vec4 { location: i32, values: Vec<f32> },
         Float { location: i32, value: f32 },
+        Int { location: i32, value: i32 },
         Attrib4 { index: u32, values: Vec<f32> },
     }
 
@@ -362,6 +385,10 @@ mod tests {
 
         fn uniform1f(&mut self, location: i32, value: f32) {
             self.calls.push(Call::Float { location, value });
+        }
+
+        fn uniform1i(&mut self, location: i32, value: i32) {
+            self.calls.push(Call::Int { location, value });
         }
 
         fn vertex_attrib4f(&mut self, index: u32, values: &[f32]) {
