@@ -46,6 +46,9 @@ jobs:
           gradle-version: '8.9'
 
       - name: Test Rust workspace
+        # Colour codes would defeat the `^error`/`^failures:` annotations below.
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           set -o pipefail
           cargo test --workspace 2>&1 | tee /tmp/cargo-test.log || {
