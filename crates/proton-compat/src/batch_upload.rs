@@ -388,7 +388,8 @@ mod tests {
         assert_eq!(&packed[0..4], &[0., 0., 0., 1.]);
         assert_eq!(&packed[4..8], &[1., 0., 0., 1.]);
         assert_eq!(&packed[8..12], &[0., 0., 0., 1.]);
-        assert_eq!(&packed[24..28], &[1., 0., 0., 1.], "the second vertex starts at 12 floats");
+        assert_eq!(&packed[12..16], &[1., 0., 0., 1.], "the second vertex starts at 12 floats");
+        assert_eq!(&packed[24..28], &[2., 0., 0., 1.], "and the third at 24");
         assert_eq!(STRIDE_BYTES, 48);
         assert_eq!(Attribute::Position.offset(), 0);
         assert_eq!(Attribute::Color.offset(), 16);
