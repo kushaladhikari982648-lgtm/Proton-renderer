@@ -260,7 +260,12 @@ pub enum UniformValue {
     Mat4Array(Vec<[f32; 16]>),
     Mat3([f32; 9]),
     Vec4([f32; 4]),
+    /// A `vec4` array, uploaded as one `glUniform4fv` with a count. Lighting
+    /// packs its lights this way so the fixed-function shader can loop them.
+    Vec4Array(Vec<[f32; 4]>),
     Float(f32),
+    /// An `int` uniform, used for GL enum values the shader switches on.
+    Int(i32),
 }
 
 /// One uniform the host must upload before drawing.
