@@ -29,6 +29,8 @@ pub mod legacy_ffi;
 pub mod state_entry;
 #[cfg(feature = "experimental-fixed-state")]
 pub mod list_entry;
+#[cfg(feature = "experimental-fixed-state")]
+pub mod pipeline_entry;
 
 #[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
 compile_error!(
@@ -244,8 +246,67 @@ macro_rules! recording_forward {
 }
 
 forward!(glClear(mask: u32));
-recording_forward!(glEnable(cap: u32), crate::display_list::ListOp::Enable(cap));
-recording_forward!(glDisable(cap: u32), crate::display_list::ListOp::Disable(cap));
+/// Forward `glEnable`/`glDisable` to the driver, caching the address per call.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+unsafe fn enable_disable(enable: bool, cap: u32) {
+    type Entry = unsafe extern "system" fn(u32);
+    static ENABLE: OnceLock<usize> = OnceLock::new();
+    static DISABLE: OnceLock<usize> = OnceLock::new();
+    let (name, slot): (&'static [u8], &OnceLock<usize>) =
+        if enable { (b"glEnable\0", &ENABLE) } else { (b"glDisable\0", &DISABLE) };
+    let address = dispatch(name, slot);
+    if address == 0 { record_error(); return; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    // SAFETY: the caller guarantees a current context.
+    unsafe { function(cap) }
+}
+
+/// Enable a capability.
+///
+/// The fixed-function capabilities (`GL_LIGHTING`, `GL_LIGHT0`…`GL_LIGHT7`,
+/// `GL_FOG`, `GL_ALPHA_TEST`, `GL_COLOR_MATERIAL`) are consumed by
+/// [`pipeline_entry::set_capability`] instead of being forwarded: GLES rejects
+/// them with `GL_INVALID_ENUM`, and the pipeline state needs them anyway.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glEnable(cap: u32) {
+    #[cfg(feature = "experimental-fixed-state")]
+    {
+        if crate::pipeline_entry::set_capability(cap, true) {
+            return;
+        }
+        // While a display list compiles, the call is stored instead of executed.
+        if crate::list_entry::record(crate::display_list::ListOp::Enable(cap)) {
+            return;
+        }
+    }
+    // SAFETY: the caller guarantees a current context.
+    unsafe { enable_disable(true, cap) }
+}
+
+/// Disable a capability; see `glEnable` for the fixed-function capabilities.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glDisable(cap: u32) {
+    #[cfg(feature = "experimental-fixed-state")]
+    {
+        if crate::pipeline_entry::set_capability(cap, false) {
+            return;
+        }
+        if crate::list_entry::record(crate::display_list::ListOp::Disable(cap)) {
+            return;
+        }
+    }
+    // SAFETY: the caller guarantees a current context.
+    unsafe { enable_disable(false, cap) }
+}
 /// Draw arrays, flushing fixed-function state first when the draw path is on.
 ///
 /// # Safety

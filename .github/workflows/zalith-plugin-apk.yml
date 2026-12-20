@@ -122,6 +122,15 @@ jobs:
             echo "::notice::${suite%%::*}: $(grep -E '^test result:' "$log" | head -1)"
             grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"
           done
+      - name: Lighting, fog and alpha-test entry-point tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --features experimental-fixed-state --lib pipeline_entry:: 2>&1 | tee /tmp/pipeline-entry-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/pipeline-entry-tests.log '^error(\[|:)' '^failures:' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Pipeline entry points: $(grep -E '^test result:' /tmp/pipeline-entry-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/pipeline-entry-tests.log
       - name: Display-list entry-point tests
         run: |
           set -o pipefail

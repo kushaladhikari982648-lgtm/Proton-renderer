@@ -41,6 +41,21 @@ pub struct FixedFeatures {
     pub alpha_test: bool,
 }
 
+impl FixedFeatures {
+    /// The features the state asks for. `textured` comes from the draw call
+    /// (whether a texture is bound), not from a state flag.
+    pub fn from_state(lighting: &LightingState, fog: &Fog, alpha_test: &AlphaTest, textured: bool) -> Self {
+        Self {
+            textured,
+            lighting: lighting.enabled,
+            // Flat shading only means anything when lighting computes the colour.
+            flat_shading: lighting.enabled && lighting.flat_shading,
+            fog: fog.enabled,
+            alpha_test: alpha_test.active(),
+        }
+    }
+}
+
 impl Default for FixedFeatures {
     fn default() -> Self {
         Self { textured: false, lighting: false, flat_shading: false, fog: false, alpha_test: false }
@@ -65,12 +80,13 @@ impl FixedShader {
     }
 }
 
-/// Build the shader for the given state.
+/// Build the shader for the given feature set.
 ///
-/// The state decides which features are emitted; [`FixedFeatures`] lets a caller
-/// force one on or off (a renderer may keep the alpha test compiled in, for
-/// instance, and let the uniform switch it off at run time).
-pub fn generate(lighting: &LightingState, fog: &Fog, alpha_test: &AlphaTest, features: FixedFeatures) -> FixedShader {
+/// Use [`FixedFeatures::from_state`] for the features the current state asks
+/// for, or build the set by hand to keep a path compiled in and switch it off
+/// through its uniform instead (a renderer may keep the alpha test linked and
+/// drive it with `GL_ALWAYS`).
+pub fn generate(features: FixedFeatures) -> FixedShader {
     let mut uniforms: Vec<&'static str> = Vec::new();
     let mut attributes: Vec<&'static str> = Vec::new();
     let mut vertex = String::new();
@@ -289,7 +305,12 @@ mod tests {
     #[test]
     fn a_minimal_shader_is_es300_with_matched_varyings() {
         let (lighting, fog, alpha) = plain();
-        let shader = generate(&lighting, &fog, &alpha, FixedFeatures::default());
+        assert_eq!(
+            FixedFeatures::from_state(&lighting, &fog, &alpha, false),
+            FixedFeatures::default(),
+            "the default state asks for the minimal shader"
+        );
+        let shader = generate(FixedFeatures::default());
         assert!(shader.vertex.starts_with("#version 300 es\n"));
         assert!(shader.fragment.starts_with("#version 300 es\n"));
         assert!(shader.vertex.contains("precision highp float;"));
@@ -311,10 +332,10 @@ mod tests {
 
     #[test]
     fn lighting_emits_the_equation_and_every_uniform_it_reads() {
-        let (mut lighting, fog, alpha) = plain();
+        let (mut lighting, _fog, _alpha) = plain();
         lighting.set_enabled(true);
         let features = FixedFeatures { lighting: true, ..FixedFeatures::default() };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
 
         assert!(shader.vertex.contains("uniform mat3 proton_NormalMatrix;"));
         assert!(shader.vertex.contains("uniform vec4 proton_LightPosition[8];"));
@@ -335,18 +356,18 @@ mod tests {
 
     #[test]
     fn flat_shading_marks_the_colour_varying_flat() {
-        let (lighting, fog, alpha) = plain();
+        let (_lighting, _fog, _alpha) = plain();
         let features = FixedFeatures { flat_shading: true, lighting: true, ..FixedFeatures::default() };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
         assert!(shader.vertex.contains("flat out vec4 proton_Color;"));
         assert!(shader.fragment.contains("flat in vec4 proton_Color;"));
     }
 
     #[test]
     fn texturing_samples_unit_zero_with_the_texture_matrix_and_q_division() {
-        let (lighting, fog, alpha) = plain();
+        let (_lighting, _fog, _alpha) = plain();
         let features = FixedFeatures { textured: true, ..FixedFeatures::default() };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
         assert!(shader.vertex.contains("uniform mat4 proton_TextureMatrix[1];"));
         assert!(shader.vertex.contains("proton_TexCoord[0] = proton_TextureMatrix[0] * proton_MultiTexCoord0;"));
         assert!(shader.fragment.contains("uniform sampler2D proton_Texture0;"));
@@ -360,13 +381,13 @@ mod tests {
 
     #[test]
     fn the_alpha_test_covers_all_eight_comparisons() {
-        let (lighting, fog, mut alpha) = plain();
+        let (_lighting, _fog, mut alpha) = plain();
         alpha.set_enabled(true);
         alpha.set_func(crate::alpha_test::GL_GREATER);
         alpha.set_reference(0.5).expect("in range");
         assert!(alpha.active());
         let features = FixedFeatures { alpha_test: true, ..FixedFeatures::default() };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
 
         assert!(shader.fragment.contains("if (!proton_AlphaPass(color.a)) discard;"));
         for expression in [
@@ -387,12 +408,12 @@ mod tests {
 
     #[test]
     fn fog_follows_the_three_modes_and_keeps_the_cpu_equations_in_step() {
-        let (lighting, mut fog, alpha) = plain();
+        let (_lighting, mut fog, _alpha) = plain();
         fog.set_enabled(true);
         fog.start = 4.;
         fog.end = 64.;
         let features = FixedFeatures { fog: true, ..FixedFeatures::default() };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
 
         assert!(shader.fragment.contains("proton_FogParams.w == float(0x2601)"), "GL_LINEAR branch");
         assert!(shader.fragment.contains("proton_FogParams.w == float(0x0800)"), "GL_EXP branch");
@@ -419,7 +440,7 @@ mod tests {
             fog: true,
             alpha_test: true,
         };
-        let shader = generate(&lighting, &fog, &alpha, features);
+        let shader = generate(features);
 
         // Uniform names are unique, or two bindings would fight over a location.
         let mut names = shader.uniforms.clone();
@@ -454,7 +475,7 @@ mod tests {
         fog.set_enabled(true);
         alpha.set_enabled(true);
         alpha.set_func(crate::alpha_test::GL_LESS);
-        let shader = generate(&lighting, &fog, &alpha, FixedFeatures { lighting: true, fog: true, alpha_test: true, ..FixedFeatures::default() });
+        let shader = generate(FixedFeatures { lighting: true, fog: true, alpha_test: true, ..FixedFeatures::default() });
 
         for binding in lighting.uniforms().iter().chain(fog.uniforms().iter()).chain(alpha.uniforms().iter()) {
             assert!(
