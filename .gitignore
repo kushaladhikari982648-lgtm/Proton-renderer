@@ -1,11 +1,27 @@
+# Rust
 /target/
+**/*.rs.bk
 
+# Android / Gradle
 /android/.gradle/
 /android/**/build/
 /android/app/src/main/jniLibs/
-
-/artifacts/
-
 /zalith-plugin/.gradle/
 /zalith-plugin/**/build/
 /zalith-plugin/app/src/main/jniLibs/
+/artifacts/
+*.apk
+
+# Node (web renderer)
+node_modules/
+npm-debug.log*
+.npm/
+
+# Build output
+/out/
+/dist/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

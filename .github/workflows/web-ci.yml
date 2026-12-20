@@ -1,0 +1,57 @@
+name: Web renderer
+
+on:
+  push:
+    branches: [main, 'arena/**']
+    paths:
+      - 'web/**'
+      - 'docs/screenshots/**'
+      - '.github/workflows/web-ci.yml'
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'docs/screenshots/**'
+      - '.github/workflows/web-ci.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22']
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit and golden-frame tests
+        run: npm test
+      - name: Deterministic self-check
+        run: node tools/selfcheck.mjs
+      - name: Render screenshots
+        run: node tools/render-shot.mjs --out "${{ runner.temp }}/shots"
+      - name: Upload screenshots
+        if: matrix.node == '22'
+        uses: actions/upload-artifact@v4
+        with:
+          name: proton-web-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
+      - name: Smoke-test the HTTP server
+        run: |
+          node server.mjs &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:5173/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:5173/api/health
+          curl -sf http://127.0.0.1:5173/api/selftest | tee /tmp/selftest.json
+          grep -q '"match":true' /tmp/selftest.json
+          curl -sf -o /dev/null http://127.0.0.1:5173/
+          curl -sf -o /dev/null http://127.0.0.1:5173/src/app/main.js

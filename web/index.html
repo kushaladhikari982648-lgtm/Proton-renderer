@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Proton Renderer — live voxel demo</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<canvas id="viewport"></canvas>
+
+<div id="hud" class="panel">
+  <div class="row title"><strong>Proton Renderer</strong><span id="selftest" class="badge">self-test …</span></div>
+  <div class="row"><span>FPS</span><b id="fps">–</b><span>frame</span><b id="frame">–</b></div>
+  <div class="row"><span>resolution</span><b id="res">–</b><span>scale</span><b id="scale">–</b></div>
+  <div class="row"><span>chunks</span><b id="chunks">–</b><span>quads</span><b id="quads">–</b></div>
+  <div class="row"><span>triangles</span><b id="tris">–</b><span>pixels</span><b id="pixels">–</b></div>
+  <div class="row"><span>position</span><b id="pos">–</b><span>ground</span><b id="biome">–</b></div>
+  <div class="row"><span>mode</span><b id="mode">–</b><span>looking at</span><b id="target">–</b></div>
+</div>
+
+<div id="help" class="panel">
+  <div class="row title"><strong>Controls</strong></div>
+  <div class="row"><kbd>click</kbd> capture mouse</div>
+  <div class="row"><kbd>W A S D</kbd> move · <kbd>Space</kbd> up · <kbd>Shift</kbd> down/sprint</div>
+  <div class="row"><kbd>F</kbd> fly / walk · <kbd>Esc</kbd> release mouse</div>
+  <div class="row"><kbd>L-click</kbd> break · <kbd>R-click</kbd> place</div>
+  <div class="row"><kbd>1..6</kbd> pick block · <kbd>- +</kbd> render distance</div>
+  <div class="row"><kbd>[</kbd> <kbd>]</kbd> resolution · <kbd>O</kbd> AO · <kbd>G</kbd> greedy</div>
+  <div class="row"><kbd>H</kbd> hide panels · <kbd>R</kbd> respawn</div>
+</div>
+
+<div id="overlay">
+  <div class="card">
+    <h1>Proton Renderer</h1>
+    <p>A real-time voxel renderer running entirely on the CPU: chunk streaming, greedy meshing,
+      baked ambient occlusion, frustum culling, textured atlas, fog and water.</p>
+    <p class="hint">Click to capture the mouse and walk around.</p>
+    <button id="start">Enter world</button>
+  </div>
+</div>
+
+<script type="module" src="src/app/main.js"></script>
+</body>
+</html>
