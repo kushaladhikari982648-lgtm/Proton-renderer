@@ -147,10 +147,16 @@ still missing, so the blocker stands.
    `glTexCoordPointer`, `glEnableClientState`, `glClientActiveTexture`) are
    tracked and bound to the program's `proton_*` attributes on each draw, so
    `proton_Vertex` carries real geometry; disabled arrays fall back to
-   current-state constants. **Still missing:** packing client arrays into buffers
-   for drivers that refuse client memory, display lists, lighting/fog/alpha-test
-   emulation, per-context rather than thread-local state, a GLES 2 fallback, and
-   folding `immediate::Recorder`'s parallel matrix stacks onto `FixedState`.
+   current-state constants. Display lists are compiled into translated
+   operations and replayed through that same state pipeline
+   (`glGenLists`/`glNewList`/`glEndList`/`glCallList`/`glCallLists`/`glListBase`/
+   `glIsList`/`glDeleteLists`), with counters for lists the recorder could not
+   capture completely and for `glBegin` blocks it cannot submit yet. **Still
+   missing:** an immediate-mode batch uploader (so `glBegin` blocks inside lists
+   render), packing client arrays into buffers for drivers that refuse client
+   memory, lighting/fog/alpha-test emulation, per-context rather than
+   thread-local state, a GLES 2 fallback, and folding `immediate::Recorder`'s
+   parallel matrix stacks onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.
