@@ -574,7 +574,9 @@ mod tests {
         let stats = crate::immediate_entry::stats();
         assert_eq!(stats.begins, 1, "one glBegin");
         assert_eq!(stats.batches, 1, "closed by glEnd");
-        assert_eq!(accepted, 4, "four corners reach the submitter");
+        // A quad is submitted as two triangles, so four corners arrive as six
+        // vertices with GL_TRIANGLES: `Recorder` triangulates on close.
+        assert_eq!(accepted, 6, "four corners become two triangles");
     }
 
     #[test]
