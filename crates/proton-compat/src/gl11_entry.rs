@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(GL_RENDER, 0x1C00);
         // The mode never changes here, so a selection-mode request is not
         // reported as leaving render mode.
-        glRenderMode(GL_RENDER);
+        glRenderMode(GL_RENDER as u32);
         assert_eq!(ignored_calls(), 0);
     }
 }
