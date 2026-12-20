@@ -149,6 +149,9 @@ pub extern "system" fn proton_state_array_binds() -> u32 {
 
 #[cfg(test)]
 mod tests {
+    //! Every test that enables flushing stubs *both* hooks. The real hooks call
+    //! GLES through the crate's forwarders, which would initialise the
+    //! process-wide backend and change `lib.rs`'s resolver test.
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -203,7 +206,10 @@ mod tests {
         reset();
         set_enabled(true);
         CALLS_A.store(0, Ordering::SeqCst);
+        // Both hooks must be stubbed: the real ones dispatch into GL and would
+        // initialise the process-wide backend that another test asserts on.
         set_flush_hook(Some(hook_a));
+        set_array_hook(Some(hook_arrays));
         set_program(9);
         before_draw();
         assert_eq!(CALLS_A.load(Ordering::SeqCst), 1);
@@ -211,6 +217,7 @@ mod tests {
         assert_eq!(stats().flushes, 1);
         assert_eq!(stats().draws, 1);
         set_flush_hook(None);
+        set_array_hook(None);
     }
 
     #[test]
