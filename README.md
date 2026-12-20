@@ -77,19 +77,26 @@ Status: **experimental, unverified, not usable as a Minecraft renderer.**
 A downloadable plugin APK exists (`zalith-plugin-nightly` release, built by
 `.github/workflows/zalith-plugin-apk.yml`). It installs and declares the
 `zalithRendererPlugin` descriptor so a launcher can discover it, and its
-`libproton_renderer.so` forwards the GLES core ABI to the system driver. It still
-does **not** implement desktop OpenGL 1.1 fixed function, EGL context creation or
-GLSL translation, so Minecraft 1.12.2 still fails its `GL11` capability check —
-the blocker documented below. Producing a working equivalent of MobileGlues or
-GL4ES means implementing that translation layer and validating it on a real
-device; that work has not been done.
+`libproton_renderer.so` forwards the GLES core ABI to the system driver. On top of
+that forwarding it carries a desktop GL 1.1 fixed-function emulation compiled in
+and enabled: state and matrix stacks with per-draw uniform upload, client arrays,
+display lists, lighting/fog/alpha test with a generated GLSL ES 3.00 shader pair,
+`glBegin`/`glEnd` batches drawn through a streaming VBO, and a desktop-GLSL
+translator (still off unless `PROTON_EXPERIMENTAL_GLSL=1`). It still has no EGL
+context creation of its own and none of that path has run on a GPU or a device, so
+Minecraft 1.12.2 still fails its `GL11` capability check — the blocker documented
+below. Producing a working equivalent of MobileGlues or GL4ES means closing those
+gaps and validating them on a real device; that work has not been done.
 
 - A Zalith legacy/FCL-style plugin APK descriptor with build and validation
   scripts. CI has built and checked a non-discoverable debug APK for `arm64-v8a`
   and `armeabi-v7a`; launcher installation and game loading remain unverified.
 - A GLES forwarding library, `libproton_renderer.so`, with GLES core exports,
-  desktop `glClearDepth`/`glDepthRange` conversions and an opt-in legacy
-  immediate-mode recorder. Exported functions do not imply desktop GL support.
+  desktop `glClearDepth`/`glDepthRange` conversions, and the desktop GL 1.1
+  fixed-function entry set (matrices, client arrays, display lists, lighting/fog/
+  alpha test, `glBegin`/`glEnd`) behind `experimental-fixed-state`, which the
+  shipped APK compiles in and enables. Exported functions do not imply desktop GL
+  support.
 - Prototype render graph, chunk meshing and storage, a bounded mesh worker,
   frustum culling, and GLES triangle and atlas-textured world rendering that does
   not load Minecraft worlds or assets.
@@ -108,9 +115,10 @@ capability detection and the missing fixed-function implementation are the likel
 causes. Reporting a working renderer requires closing this gap, not hiding it: do
 not spoof a desktop version or stub missing functions.
 
-The GLSL translator below is one real piece of that gap; the fixed-function
-*state* pipeline that would feed its compatibility uniforms and attributes is
-still missing, so the blocker stands.
+The GLSL translator and the fixed-function state, client-array, display-list and
+shading pipelines that feed its compatibility uniforms and attributes now exist and
+are unit-tested, but EGL context management and any device validation do not, so
+the blocker stands.
 
 ### Remaining work on the Rust side
 
@@ -165,11 +173,12 @@ still missing, so the blocker stands.
    the whole desktop GL 1.1 call set the layer models, and completed batches are
    either handed to a host-installed submitter or drawn by the layer itself
    through a streaming VBO and the pre-transformed shader variant.
-   **Still missing:** an immediate-mode batch uploader (so `glBegin`
-   blocks inside lists render), packing client arrays into buffers for drivers
-   that refuse client memory, spot lights/attenuation and multi-texture,
-   per-context rather than thread-local state, a GLES 2 fallback, and folding
-   `immediate::Recorder`'s parallel matrix stacks onto `FixedState`.
+   **Still missing:** a submission path for `glBegin` batches replayed from a
+   display list (they are counted in `list_unsupported`), packing client arrays
+   into buffers for drivers that refuse client memory, spot lights/attenuation and
+   multi-texture, per-context rather than thread-local state, a GLES 2 fallback,
+   EGL context management, and folding the legacy recorders' parallel matrix
+   stacks onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.

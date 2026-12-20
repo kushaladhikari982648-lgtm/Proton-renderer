@@ -7,8 +7,10 @@ android {
         applicationId 'org.protonrenderer.zalith.prototype'
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName '0.1-unsupported-prototype'
+        // Bumped per published build so `adb install -r` upgrades and
+        // `dumpsys package` identifies which pipeline the device is running.
+        versionCode 2
+        versionName '0.2-fixed-state-engineering'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         // A partial GLES shim is not a Minecraft renderer. Keep it invisible to
         // Zalith unless an engineer explicitly opts into discovery testing.

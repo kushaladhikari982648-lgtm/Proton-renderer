@@ -11,5 +11,9 @@ cp "$source_apk" "artifacts/$name"
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "artifacts/$name"
 unzip -l "artifacts/$name" | grep 'lib/.*libproton_renderer.so'
 sha256sum "artifacts/$name" | tee "artifacts/$name.sha256"
+# Say which build this is in the run log, so a device report can be tied to it.
+"$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "artifacts/$name" \
+    | grep -E "^package:|^application-label:" || true
 printf '\nPackaged workflow artifact: %s\n' "artifacts/$name"
+printf 'Published to the zalith-plugin-nightly pre-release.\n'
 printf 'No GitHub release is created by this script.\n'

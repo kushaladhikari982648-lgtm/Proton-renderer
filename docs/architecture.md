@@ -7,10 +7,11 @@ Implemented: resource-aware CPU render-graph scheduling, opaque block meshing,
 sparse chunk revision tracking, bounded CPU-worker meshing, GLES capability querying and triangle,
 debug and atlas-textured chunk draw paths using host-supplied
 function pointers. An opt-in Linux EGL smoke example validates pixel readback
-and cleanup with recreated software contexts. There is no launcher hook, tested
-Android build, Minecraft integration, physical-GPU validation, or benchmark result yet.
-An unvalidated NativeActivity smoke app and debug APK build script are included;
-no APK has been built here. Proposed modules below are not implemented unless
+and cleanup with recreated software contexts. CI builds and statically checks a
+renderer-plugin debug APK on every push and publishes it as a pre-release, but
+there is no launcher hook verified on a device, no Minecraft integration, no
+physical-GPU validation and no benchmark result yet. An unvalidated NativeActivity
+smoke app is also included. Proposed modules below are not implemented unless
 stated otherwise.
 
 ## Intended workspace
@@ -22,7 +23,11 @@ stated otherwise.
 - **proton-vk** (future, optional): Vulkan backend behind the same resource and
   scheduling contracts; no claim of GLES feature equivalence.
 - **proton-shader** (future): frontends, validation, lowering and cached output.
-- **proton-compat** (started): experimental GLES core ABI forwarding; desktop GL translation and per-version adapters remain future work.
+- **proton-compat** (started): GLES core ABI forwarding, a desktop GL 1.1
+  fixed-function emulation (state, client arrays, display lists, lighting/fog/
+  alpha test, immediate mode) and a token-level desktop GLSL to ES 3.00
+  translator; EGL lifecycle, per-version adapters and any device validation
+  remain future work.
 - **proton-jni** (future): narrow JNI/launcher boundary and lifecycle handling.
 
 ## Render graph and frame lifecycle

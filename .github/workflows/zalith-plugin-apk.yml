@@ -220,16 +220,55 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           body: |
-            **Engineering test, not a working Minecraft renderer.**
+            **Engineering test, not a working Minecraft renderer. Nothing in this
+            build has run on a GPU or a device yet.**
 
-            `libproton_renderer.so` exports the GLES core ABI and forwards it to the
-            system GLES driver, and declares the legacy Zalith/FCL renderer-plugin
-            descriptor so the launcher can discover it.
+            `libproton_renderer.so` (arm64-v8a and armeabi-v7a) exports the GLES
+            core ABI and forwards it to the system GLES driver, declares the legacy
+            Zalith/FCL renderer-plugin descriptor so the launcher can discover it,
+            and carries a desktop OpenGL 1.1 fixed-function emulation **compiled in
+            and enabled**:
 
-            It does **not** implement desktop OpenGL 1.1 fixed function, EGL context
-            creation, general GLSL translation, client arrays or display lists.
-            Minecraft 1.12.2 will still fail its `GL11` capability check and exit.
-            Installs and discovery are what this build is for.
+            - matrix stacks and per-draw uniform upload (`glMatrixMode`,
+              `glTranslate*`, `glOrtho`, …),
+            - client arrays (`glVertexPointer`, `glEnableClientState`, …) bound to
+              the program's `proton_*` attributes,
+            - display lists (`glGenLists`, `glNewList`, `glCallList`, `glCallLists`),
+            - lighting, fog and the alpha test, with a generated GLSL ES 3.00
+              vertex/fragment pair for program 0,
+            - `glBegin`/`glEnd` immediate mode, drawn through one reused streaming
+              VBO with the pre-transformed shader variant,
+            - a desktop-GLSL to ES 3.00 translator — implemented but **off unless
+              `PROTON_EXPERIMENTAL_GLSL=1`**.
+
+            It does **not** create EGL contexts and does not link those shaders
+            itself: a host must do both. Minecraft 1.12.2 still fails its `GL11`
+            capability check and exits before drawing anything. A `glBegin` block
+            inside a display list compiles and replays its state but is not
+            submitted (`list_unsupported` counts it). Immediate-mode batches are
+            unlit, single-texture-unit and non-indexed. There is no GLES 2 fallback
+            and state is thread-local rather than per-context.
+
+            What this build is for: install, discovery, and diagnostics.
+
+            ```sh
+            adb install -r Proton-Zalith-Prototype-debug.apk
+            adb logcat -c
+            adb logcat -s System.err | grep 'proton:'
+            ```
+
+            One `proton:` line reports `draws`, `flushes`, `arrays`, `program`,
+            `lists`/`list_calls`/`list_ops`/`list_partial`/`list_unsupported`, the
+            `im_*` immediate-mode counters, `lights`/`lighting`/`fog`/`alpha_test`
+            and `ignored_caps`. A healthy first capture has non-zero `draws` and
+            `flushes` with `list_partial=0`; anything else points at a missing
+            piece, not a rendering bug to chase. `proton_state_set_enabled(0)`
+            switches the whole pipeline off at run time, returning the previous
+            value, so a misbehaving path needs no rebuild.
+
+            The checksum asset is `sha256sum` output for the APK. See
+            `zalith-plugin/README.md` in the repository for the full gap list and
+            what is still missing.
 
             Built from `${{ github.sha }}` ([workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})).
           files: |

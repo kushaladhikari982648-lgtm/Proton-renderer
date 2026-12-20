@@ -4,16 +4,19 @@
 world.** The debug package is deliberately **not discoverable by default**:
 `zalithRendererPlugin` is false. It exists to develop the native-library and
 packaging boundary without making a broken renderer appear in the user's list.
-There is no launcher, UI, Minecraft integration, release APK, or performance
-claim here.
+There is no launcher, UI, Minecraft integration or performance claim here; the
+only published build is the engineering pre-release described below.
 
 `proton-compat` builds `libproton_renderer.so` for both Android ABIs. Its GL ABI
 exports GLES core 2.0 through 3.2 ABI forwarders to the system GLES driver.
 These entry points only work when the current provider implements them; an
 exported symbol is **not** a capability claim.
 It returns the driver's actual version and does not claim desktop OpenGL. It
-has no EGL implementation, general desktop GL translation, complete GLX support,
-legacy fixed function, general shader translation, or Minecraft support. Its
+has no EGL implementation, no complete GLX support, no general shader compiler
+(only the token-level translator described below) and no Minecraft support.
+Legacy fixed function is emulated for the GL 1.x subset the pipeline models —
+see "Fixed-function state pipeline" and the sections after it — and none of that
+path has run on a GPU or a device. Its
 `glXGetProcAddress` and `glXGetProcAddressARB` return shim wrapper addresses only;
 they are not proof of driver or desktop GL capability. Two
 desktop depth functions are translated to their GLES float equivalents; this is
@@ -129,15 +132,15 @@ Supported:
 (`matrices`, `attributes`, `varyings`, `frag_color`, `ftransform`), so a host can
 bind exactly those.
 
-**What is not done yet:** the state that these declarations expect. Nothing feeds
-`proton_ModelViewProjectionMatrix`, `proton_Vertex` or `proton_TexCoord[]` from
-the fixed-function pipeline, and there is no EGL lifecycle, display-list, client
-array, lighting, fog or alpha-test emulation. A translated shader therefore
-compiles, but has no live matrix, vertex or texture-coordinate data behind it. The
-matrix stack and immediate-mode recorder exist as separate prototypes and are not
-connected to this path. Translation is opt-in via `PROTON_EXPERIMENTAL_GLSL=1`
-(the older `PROTON_EXPERIMENTAL_GLSL150=1` is still accepted) and is **not**
-enabled in the plugin APK.
+**What is not done yet:** EGL, device validation, and translation being on by
+default. The state those declarations expect does now exist and is uploaded on
+each draw (`fixed_state`, `state_entry`, `draw_path`), client arrays and display
+lists feed the same pipeline, and lighting, fog and the alpha test are modelled —
+see the sections below. Translation itself is still opt-in via
+`PROTON_EXPERIMENTAL_GLSL=1` (the older `PROTON_EXPERIMENTAL_GLSL150=1` is still
+accepted) and is **not** enabled in the plugin APK: it rewrites `#version 100` to
+`#version 300 es`, while the shipped descriptor asks for a GLES 2 context, so
+turning it on by default needs a guard on the real context version first.
 
 The unit tests in `glsl.rs` cover simple and medium shaders — a legacy 1.20
 vertex/fragment pair with fog, two samplers, a normal-matrix style lighting helper,
@@ -175,11 +178,15 @@ of `0.125`, `0.222`, `-0.020`, `-1.020` — the exact `2/16`, `2/9`, `-2/99`,
 `-101/99` values. That output is printed by the `glsl_dump` example and asserted
 in the unit tests.
 
-**Not done yet:** nothing uploads the plan. There is no `glUniform*`/
-`glVertexAttrib*` submission, no program/attribute reflection, no client arrays,
-display lists, lighting, fog or alpha-test emulation, and no EGL lifecycle. The
-matrix stacks also still duplicate those inside `immediate::Recorder`; folding the
-legacy ABI onto `FixedState` so there is one source of truth is the next step.
+**Not done yet:** EGL lifecycle and any device run. The plan *is* uploaded now:
+`state_glue` turns it into `glUniform*`/`glVertexAttrib*` calls behind a
+per-program location cache, `glUseProgram` tracks the bound program, and the draw
+path flushes before `glDrawArrays`/`glDrawElements`. Client arrays, display lists,
+lighting, fog and the alpha test all feed this same pipeline. Two gaps remain: a
+`glBegin` batch replayed from a display list has no submission path (counted in
+`list_unsupported`), and the matrix stacks still duplicate those inside
+`legacy`/`immediate` recorders, so folding them onto `FixedState` for one source of
+truth is still pending.
 
 ## Desktop entry points and plan upload (`proton-compat::state_entry`)
 
@@ -256,7 +263,8 @@ the fixed-function pipeline is **compiled in and active**:
 - display lists (`glGenLists`, `glNewList`, `glCallList`, `glCallLists`, …),
 - lighting, fog and the alpha test, plus the fixed-function shader generator,
 - immediate mode: `glBegin`/`glEnd` with `glVertex*`, `glColor*` and `glTexCoord*`,
-- GLSL translation of the application's own shaders.
+- GLSL translation of the application's own shaders — implemented but **off by
+  default** (`PROTON_EXPERIMENTAL_GLSL=1`); see the caveat in the GLSL section.
 
 `scripts/check-zalith-prototype.sh` verifies those symbols are exported in both
 ABIs, so a suspicion that "the feature was not actually compiled in" is checkable
@@ -350,10 +358,13 @@ A healthy capture for a real frame has non-zero `draws` and `flushes`, and
 ### Still expected to fail
 
 Minecraft 1.12.2 fails its `GL11` capability check before it draws anything, and
-this build does not change that: there is no EGL context management, no
-immediate-mode batch uploader (so `glBegin` blocks inside display lists compile
-but do not render), no spot lights/attenuation or multi-texture, and nothing here
-has been run on a GPU or a device yet.
+this build does not change that: there is no EGL context management, desktop GLSL
+translation is still off by default (see above), and nothing here has been run on
+a GPU or a device yet. Inside the pipeline, a `glBegin` block *inside a display
+list* compiles and replays its state but has no submission path, so its geometry
+does not render (`list_unsupported` counts it); immediate batches are unlit,
+single-texture-unit and non-indexed; and there are no spot lights, attenuation or
+multi-texture.
 
 ## Fixed-function shading: lighting, fog, alpha test (`proton-compat::lighting`, `fog`, `alpha_test`, `fixed_shader`, `pipeline_entry`)
 
@@ -430,14 +441,15 @@ state (`glEnable`, `glDisable`, `glBindTexture`, `glActiveTexture`) to GLES.
   or a draw that happened with the list open). Zero is healthy; anything else
   means that list is incomplete.
 - `proton_state_list_unsupported()` — `glBegin`/`glEnd` batches replayed without
-  a submission path. There is no immediate-mode uploader yet, so these are
-  counted instead of being silently dropped.
+  a submission path, counted instead of being silently dropped.
 - `proton_state_lists()`, `proton_state_list_calls()`, `proton_state_list_ops()`
   — compiled lists, executions and applied operations.
 
-A list full of `glBegin`/`glVertex` blocks therefore does **not** render yet; it
-compiles, replays its state, and reports the batches it could not submit. That
-gap closes when the immediate-mode uploader lands.
+A list full of `glBegin`/`glVertex` blocks therefore does **not** render yet. The
+batch uploader exists and draws a *live* `glBegin` block, but the list executor
+does not call it, so replaying a list still only replays its state and reports
+the batches it could not submit. That gap closes when the executor submits
+replayed batches through `batch_upload`.
 
 ## Client arrays (`proton-compat::client_arrays`)
 
@@ -469,19 +481,19 @@ shows whether the path engaged.
 **Limits:** pointers are handed to GLES as client memory, which is legal in GLES
 2/3 with no `GL_ARRAY_BUFFER` bound but will need a packing path on a driver that
 refuses client arrays. Index arrays for `glDrawElements` are still supplied by the
-host, there are no secondary-colour/edge-flag/fog-coordinate arrays, and the
-fixed-function pipeline (program 0) is still not emulated.
+host, and there are no secondary-colour/edge-flag/fog-coordinate arrays.
 
 ## Compatibility and performance development
 
 `glClearDepth` and `glDepthRange` now translate desktop double arguments into
 GLES float calls. The matrix math/stack in `crates/proton-compat/src/matrix.rs`
 has an opt-in test-host interface but is **not wired to actual EGL lifecycle or
-Minecraft**. Fixed-function rendering still requires real context integration,
-more matrix and attribute entry points, lighting semantics, client arrays
-and display-list behavior, plus tests against a real desktop GL implementation.
-Modern Minecraft requires a different set of desktop GL and GLSL compatibility
-features. These additions do not make the published APK compatible with either.
+Minecraft**. The fixed-function side it feeds now exists and is unit-tested —
+matrix and attribute entry points, lighting semantics, client arrays, display
+lists, immediate mode — but none of it has been run against a real driver, a real
+GPU or a device. Modern Minecraft requires a further set of desktop GL and GLSL
+compatibility features (multi-texture, shader-permutation handling, VAOs, FBO
+formats). These additions do not make the published APK compatible with either.
 
 `proton-bench` can now report low-percentile FPS and long-frame frequencies
 from externally captured frame intervals (see `docs/benchmarking.md`). There
