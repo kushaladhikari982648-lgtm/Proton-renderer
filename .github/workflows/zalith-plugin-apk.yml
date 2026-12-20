@@ -110,10 +110,10 @@ jobs:
           }
           echo "::notice::Display lists: $(grep -E '^test result:' /tmp/list-tests.log | head -1)"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-tests.log
-      - name: Lighting, fog and alpha-test unit tests
+      - name: Lighting, fog, alpha-test and fixed-shader unit tests
         run: |
           set -o pipefail
-          for suite in lighting:: fog:: alpha_test::; do
+          for suite in lighting:: fog:: alpha_test:: fixed_shader::; do
             log="/tmp/state3-${suite%%::*}-tests.log"
             cargo test -p proton-compat --lib "$suite" 2>&1 | tee "$log" || {
               ./.github/scripts/annotate-log.sh "$log" '^error(\[|:)' 'panicked at'

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 
 use crate::fixed_state::{
-    plan_attributes, plan_uniforms, AttributeBinding, AttributeValue, DrawPlan, FixedState,
+    plan_attributes, plan_uniforms, AttributeBinding, AttributeValue, DrawPlan,
     UniformValue,
 };
 use crate::glsl::Stage;

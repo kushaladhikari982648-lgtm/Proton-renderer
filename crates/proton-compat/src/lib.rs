@@ -19,6 +19,7 @@ pub mod display_list;
 pub mod lighting;
 pub mod fog;
 pub mod alpha_test;
+pub mod fixed_shader;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
