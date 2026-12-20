@@ -65,10 +65,11 @@ the descriptor mode, signature, ABIs and exported symbols. Keep debug builds
 private; do not publish them. The standalone smoke app under `android/` is a
 separate diagnostic, not this plugin.
 
-The experimental nightly workflow builds the discoverable APK and SHA-256 as a
-14-day GitHub Actions artifact on this branch or on manual dispatch. It creates
-**no GitHub release**. The artifact is intended for launcher-discovery checks,
-not Minecraft gameplay.
+`.github/workflows/zalith-plugin-apk.yml` builds the discoverable APK and its
+SHA-256 on `arena/46e9412f-proton-renderer` or on manual dispatch, and publishes
+them to the `zalith-plugin-nightly` **pre-release** so they can be installed
+without access to Actions artifacts. The APK is an engineering test for launcher
+discovery and symbol export, not for Minecraft gameplay.
 
 Required before any game-testing APK: documented Zalith GL/EGL loading behavior,
 compatible context/provider handling, enough desktop GL and LWJGL entry points,

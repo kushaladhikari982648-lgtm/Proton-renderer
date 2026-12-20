@@ -8,7 +8,7 @@ implemented in this directory and covered by tests.
 ```sh
 cd web
 npm start           # http://localhost:5173
-npm test            # 69 tests: meshing, culling, physics, golden frames, DOM boot
+npm test            # 76 tests: meshing, culling, physics, golden frames, DOM boot
 node tools/selfcheck.mjs
 node tools/render-shot.mjs      # writes docs/screenshots/*.png
 ```
@@ -33,6 +33,20 @@ compared before they are ported to the GLES/Zalith backend.
 CPU rendering is a deliberate choice here: it is deterministic (so frame hashes
 work as regression tests), needs no driver or GPU, and runs identically in Node
 (CI) and the browser (you).
+
+## Play on a phone or without a server
+
+Two extra entry points wrap the same renderer:
+
+- **Touch controls** — on a coarse-pointer device the page shows a movement stick,
+  drag-to-look and buttons for break / place / fly / up / down, so it is playable
+  on a phone. The movement maths lives in `src/app/touch.js` and is unit tested.
+- **Single-file build** — `node tools/bundle.mjs --build <id>` inlines the whole
+  module graph and the stylesheet into `dist/proton-renderer.html`. That file runs
+  from `file://` by double-clicking, needs no server, and is what the Android demo
+  APK (see [../android-renderer](../android-renderer/README.md)) ships as an asset.
+  The bundler is covered by `test/bundle.test.mjs`, which boots the produced script
+  inside a bare DOM sandbox and renders frames.
 
 ## Controls
 
@@ -127,7 +141,7 @@ web/
 │       ├── player.js             movement, collision, picking (DOM-free)
 │       ├── selftest.js           deterministic golden-frame scene
 │       └── main.js               browser bootstrap, input, HUD, adaptive resolution
-├── test/                         69 tests (node:test)
+├── test/                         76 tests (node:test)
 └── tools/                        render-shot.mjs, selfcheck.mjs
 ```
 

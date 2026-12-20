@@ -5,10 +5,10 @@ Proton Renderer is a voxel renderer project in two parts:
 1. **`web/` — a runnable, testable renderer.** A complete CPU voxel renderer with
    chunk streaming, greedy meshing, baked ambient occlusion, frustum culling,
    procedural texturing, fog, water, physics and block editing. It runs in any
-   browser or in Node, is covered by 69 automated tests and renders to PNG for
+   browser or in Node, is covered by 76 automated tests and renders to PNG for
    visual inspection. **This is the part you can launch right now.**
 2. **`crates/` + `zalith-plugin/` — an Android/Zalith backend in Rust.** An
-   experimental GL AXB/ABI forwarding library and renderer pipeline intended for
+   experimental GL ABI forwarding library and renderer pipeline intended for
    Minecraft on Android through the Zalith launcher. It does not launch Minecraft
    today and needs a Rust toolchain, the Android NDK and a device to build.
 
@@ -24,7 +24,7 @@ Requires Node 20 or newer. No dependencies, no build step, no GPU.
 ```sh
 cd web
 npm start            # http://localhost:5173 — play it
-npm test             # 69 tests: meshing, culling, physics, golden frames, DOM boot
+npm test             # 76 tests: meshing, culling, physics, golden frames, DOM boot, touch
 node tools/selfcheck.mjs
 node tools/render-shot.mjs    # regenerate docs/screenshots/*.png
 ```
@@ -50,9 +50,39 @@ pixel hash against the one the Node server computes from the same code.
 See [web/README.md](web/README.md) for the architecture, the test matrix, and an
 explicit list of what is missing.
 
+### Play it on a phone
+
+The renderer has on-screen controls (left stick to move, drag to look, buttons for
+break / place / fly / up / down), and two downloadable builds are published:
+
+| Download | What it is |
+| --- | --- |
+| [Proton-Renderer-demo.apk](https://github.com/kushaladhikari982648-lgtm/Proton-renderer/releases/download/renderer-apk-nightly/Proton-Renderer-demo.apk) | The **working renderer** as a standalone Android app. Install, open, play. No permissions, no network, no Minecraft. |
+| [Proton-Zalith-Prototype-debug.apk](https://github.com/kushaladhikari982648-lgtm/Proton-renderer/releases/download/zalith-plugin-nightly/Proton-Zalith-Prototype-debug.apk) | The **Zalith renderer-plugin** package (engineering test — see the warning below). |
+| `web/dist/proton-renderer.html` | Single-file build of the same renderer; double-click to play, no server needed. Build with `node web/tools/bundle.mjs`. |
+
+The demo APK is built by `.github/workflows/renderer-apk.yml`, which runs the test
+suite, bundles the renderer into one HTML file, assembles the APK and verifies its
+signature and contents before publishing.
+
+**The demo APK is not a launcher renderer.** PojavLauncher, FCL, Mojo and Zalith
+run Minecraft's Java Edition through a GL translation layer — `libGL.so`
+implementations such as GL4ES, MobileGlues, ANGLE or Virgl, chosen inside the
+launcher. Proton's Rust work is a partial one of those, not an app.
+
 ## Rust backend (Android / Zalith)
 
 Status: **experimental, unverified, not usable as a Minecraft renderer.**
+
+A downloadable plugin APK exists (`zalith-plugin-nightly` release, built by
+`.github/workflows/zalith-plugin-apk.yml`). It installs and declares the
+`zalithRendererPlugin` descriptor so a launcher can discover it, and its
+`libproton_renderer.so` forwards the GLES core ABI to the system driver. It still
+does **not** implement desktop OpenGL 1.1 fixed function, EGL context creation or
+GLSL translation, so Minecraft 1.12.2 still fails its `GL11` capability check —
+the blocker documented below. Producing a working equivalent of MobileGlues or
+GL4ES means implementing that translation layer and validating it on a real
+device; that work has not been done.
 
 - A Zalith legacy/FCL-style plugin APK descriptor with build and validation
   scripts. CI has built and checked a non-discoverable debug APK for `arm64-v8a`
