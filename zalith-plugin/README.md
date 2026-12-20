@@ -246,6 +246,51 @@ rather than thread-local state, and enabling translation in the shipped APK. So 
 draw now flushes correct state into correct uniforms, but the geometry path is
 still the host's own vertex data.
 
+## Fixed-function shading: lighting, fog, alpha test (`proton-compat::lighting`, `fog`, `alpha_test`, `fixed_shader`, `pipeline_entry`)
+
+Program 0 is the desktop fixed-function pipeline: transform, per-vertex
+lighting, texture application, fog and the alpha test. GLES 3 has none of it, so
+the layer now models that pipeline rather than only its matrices.
+
+**State.** `lighting` holds the eight `GL_LIGHTn` lights, the front material,
+`GL_LIGHT_MODEL_AMBIENT`/`TWO_SIDE`/`LOCAL_VIEWER`, `GL_COLOR_MATERIAL` and the
+shade model; `fog` holds mode/start/end/density/colour; `alpha_test` holds the
+eight `glAlphaFunc` comparisons. Each module ships a **CPU reference** of its
+equation (`LightingState::shade`, `Fog::factor`, `AlphaFunc::passes`) so the
+shader can be checked against numbers instead of trusted by eye.
+
+`glLightfv(GL_POSITION)` transforms the position by the modelview current at the
+call, which is why positions are stored in eye space.
+
+**Shader generation.** `fixed_shader::generate` emits a complete GLSL ES 3.00
+vertex/fragment pair: modelview/projection transform, the lighting equation with
+`GL_COLOR_MATERIAL` substitution, one texture unit with the texture matrix and
+division by `q`, fog on eye-space depth, and the alpha test as `discard` with the
+comparison passed as a uniform (so `glAlphaFunc` never forces a relink).
+`GL_FLAT` becomes a `flat` varying. Only the code the state needs is emitted.
+
+**Entry points.** `pipeline_entry` defines `glLight*`, `glLightModel*`,
+`glMaterial*`, `glShadeModel`, `glColorMaterial`, `glFog*` and `glAlphaFunc`, and
+consumes the capabilities GLES rejects: `glEnable(GL_LIGHTING)`,
+`glEnable(GL_LIGHTn)`, `glEnable(GL_FOG)`, `glEnable(GL_ALPHA_TEST)`,
+`glEnable(GL_COLOR_MATERIAL)` are routed to state instead of being forwarded as
+`GL_INVALID_ENUM`. `glEnable(GL_BLEND)` and other GLES capabilities still go to
+the driver.
+
+A host fetches the program with `proton_fixed_shader_vertex(textured, buffer,
+size)` and `proton_fixed_shader_fragment(...)`; the return value is the byte
+count, or -1 when the buffer is too small. **This crate does not compile or link
+that program behind the application's back** — the host does, on its own context.
+
+Counters for a device log: `proton_state_lights()`, `proton_state_lighting()`,
+`proton_state_fog_mode()`, `proton_state_alpha_test()`.
+
+**Not modelled, and therefore not claimed:** `GL_SPOT_*` parameters and light
+attenuation (a spot light behaves as a point light), `GL_LIGHT_MODEL_TWO_SIDE`,
+multi-texture beyond unit 0, texture coordinate generation, `GL_FOG_HINT`, and
+per-fragment lighting. A list that issues any of these commands is marked partial
+because display lists cannot store them yet.
+
 ## Display lists (`proton-compat::display_list`, `list_entry`)
 
 GLES has no display lists, and Minecraft 1.12.2 uses them constantly, so the

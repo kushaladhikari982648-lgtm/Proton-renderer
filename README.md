@@ -151,12 +151,18 @@ still missing, so the blocker stands.
    operations and replayed through that same state pipeline
    (`glGenLists`/`glNewList`/`glEndList`/`glCallList`/`glCallLists`/`glListBase`/
    `glIsList`/`glDeleteLists`), with counters for lists the recorder could not
-   capture completely and for `glBegin` blocks it cannot submit yet. **Still
-   missing:** an immediate-mode batch uploader (so `glBegin` blocks inside lists
-   render), packing client arrays into buffers for drivers that refuse client
-   memory, lighting/fog/alpha-test emulation, per-context rather than
-   thread-local state, a GLES 2 fallback, and folding `immediate::Recorder`'s
-   parallel matrix stacks onto `FixedState`.
+   capture completely and for `glBegin` blocks it cannot submit yet.
+   Fixed-function shading is modelled too: lighting (`glLight*`, `glMaterial*`,
+   `GL_COLOR_MATERIAL`, `glShadeModel`), fog and the alpha test, each with a CPU
+   reference of its equation, plus `fixed_shader::generate` which emits a complete
+   GLSL ES 3.00 vertex/fragment pair for program 0 (transform, lighting, one
+   texture unit with `q` division, fog, `discard`-based alpha test). A host pulls
+   that source out with `proton_fixed_shader_vertex`/`_fragment` and links it
+   itself. **Still missing:** an immediate-mode batch uploader (so `glBegin`
+   blocks inside lists render), packing client arrays into buffers for drivers
+   that refuse client memory, spot lights/attenuation and multi-texture,
+   per-context rather than thread-local state, a GLES 2 fallback, and folding
+   `immediate::Recorder`'s parallel matrix stacks onto `FixedState`.
 5. **Plugin packaging:** discovery, install, ABI matching, signing, upgrades and
    loading on real devices. Keep discovery disabled until a renderer passes launch
    and stability gates.
