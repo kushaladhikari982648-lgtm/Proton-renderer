@@ -538,29 +538,57 @@ mod tests {
         assert_eq!(three, [0.25, 0.5, 0.75, 1.0]);
     }
 
+    thread_local! {
+        /// Vertices the test submitter accepted, per thread.
+        static SUBMITTED: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Accept every batch, counting its vertices, so the delegation tests read
+    /// the geometry that actually arrived rather than the recorder's own count.
+    unsafe extern "system" fn count_submit(
+        _mode: u32,
+        _vertices: *const crate::immediate::Vertex,
+        count: u32,
+        _user: *mut c_void,
+    ) -> i32 {
+        SUBMITTED.with(|total| total.set(total.get() + count));
+        1
+    }
+
+    fn with_submitter(apply: impl FnOnce()) -> u32 {
+        crate::immediate_entry::reset();
+        SUBMITTED.with(|total| total.set(0));
+        // SAFETY: the callback outlives the call and never retains the pointer.
+        unsafe { crate::immediate_entry::proton_immediate_set_submitter(Some(count_submit), std::ptr::null_mut()) };
+        apply();
+        let accepted = SUBMITTED.with(Cell::get);
+        // SAFETY: as above, with no callback retained.
+        unsafe { crate::immediate_entry::proton_immediate_set_submitter(None, std::ptr::null_mut()) };
+        accepted
+    }
+
     #[test]
     fn rectangles_are_one_quad_of_four_integer_vertices() {
         crate::state_entry::proton_state_reset();
-        crate::immediate_entry::reset();
-        glRecti(0, 0, 10, 4);
+        let accepted = with_submitter(|| glRecti(0, 0, 10, 4));
         let stats = crate::immediate_entry::stats();
         assert_eq!(stats.begins, 1, "one glBegin");
-        assert_eq!(stats.vertices, 4, "four corners");
         assert_eq!(stats.batches, 1, "closed by glEnd");
+        assert_eq!(accepted, 4, "four corners reach the submitter");
     }
 
     #[test]
     fn integer_vertices_reach_the_recorder() {
         crate::state_entry::proton_state_reset();
-        crate::immediate_entry::reset();
-        crate::immediate_entry::glBegin(0x0004); // GL_TRIANGLES
-        glVertex2i(1, 2);
-        glVertex3i(3, 4, 5);
-        glVertex4i(6, 7, 8, 1);
-        crate::immediate_entry::glEnd();
-        let stats = crate::immediate_entry::stats();
-        assert_eq!(stats.vertices, 3);
-        assert_eq!(stats.batches, 1);
+        let accepted = with_submitter(|| {
+            crate::immediate_entry::glBegin(0x0004); // GL_TRIANGLES
+            glVertex2i(1, 2);
+            glVertex3i(3, 4, 5);
+            glVertex4i(6, 7, 8, 1);
+            crate::immediate_entry::glEnd();
+        });
+        assert_eq!(accepted, 3, "three vertices reach the submitter");
+        assert_eq!(crate::immediate_entry::stats().batches, 1);
     }
 
     #[test]
