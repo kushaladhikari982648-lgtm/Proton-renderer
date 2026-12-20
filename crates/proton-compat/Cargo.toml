@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 experimental-legacy-ffi = []
+# Desktop fixed-function entry points driving FixedState. Mutually exclusive with
+# experimental-legacy-ffi: both define glMatrixMode and friends.
+experimental-fixed-state = []

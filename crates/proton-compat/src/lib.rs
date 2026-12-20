@@ -18,6 +18,14 @@ pub mod immediate;
 pub mod contexts;
 #[cfg(feature = "experimental-legacy-ffi")]
 pub mod legacy_ffi;
+#[cfg(feature = "experimental-fixed-state")]
+pub mod state_entry;
+
+#[cfg(all(feature = "experimental-legacy-ffi", feature = "experimental-fixed-state"))]
+compile_error!(
+    "experimental-legacy-ffi and experimental-fixed-state both define the desktop \
+     fixed-function entry points (glMatrixMode, glColor*, ...); enable only one"
+);
 
 const GL_NO_ERROR: u32 = 0;
 const GL_INVALID_OPERATION: u32 = 0x0502;

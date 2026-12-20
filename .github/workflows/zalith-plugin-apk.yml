@@ -86,6 +86,17 @@ jobs:
           echo "::notice::Plan upload: $result"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/upload-tests.log
 
+      - name: Fixed-state GL entry points
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --features experimental-fixed-state --lib state_entry:: 2>&1 \
+            | tee /tmp/entry-tests.log || {
+              ./.github/scripts/annotate-log.sh /tmp/entry-tests.log '^error(\[|:)' 'panicked at'
+              exit 1
+            }
+          echo "::notice::GL entry points: $(grep -E '^test result:' /tmp/entry-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/entry-tests.log
+
       - name: State pipeline plan (matrices derived from stack)
         run: |
           cargo run -q -p proton-compat --example glsl_dump -- state 2>&1 \
