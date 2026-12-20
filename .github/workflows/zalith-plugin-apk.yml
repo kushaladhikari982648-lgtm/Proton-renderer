@@ -95,6 +95,15 @@ jobs:
           }
           echo "::notice::Client arrays: $(grep -E '^test result:' /tmp/arrays-tests.log | head -1)"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/arrays-tests.log
+      - name: Display-list unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib display_list:: 2>&1 | tee /tmp/list-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/list-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Display lists: $(grep -E '^test result:' /tmp/list-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/list-tests.log
 
       - name: Draw-path interception unit tests
         run: |
