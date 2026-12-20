@@ -39,6 +39,10 @@ pub struct FixedFeatures {
     pub fog: bool,
     /// Discard fragments that fail `glAlphaFunc`.
     pub alpha_test: bool,
+    /// The vertex attribute already holds a clip-space position, as immediate
+    /// mode produces. The stage then ignores the matrix uniforms and the normal,
+    /// so [`crate::batch_upload`] can draw it without any transform.
+    pub pre_transformed: bool,
 }
 
 impl FixedFeatures {
@@ -52,13 +56,21 @@ impl FixedFeatures {
             flat_shading: lighting.enabled && lighting.flat_shading,
             fog: fog.enabled,
             alpha_test: alpha_test.active(),
+            pre_transformed: false,
         }
     }
 }
 
 impl Default for FixedFeatures {
     fn default() -> Self {
-        Self { textured: false, lighting: false, flat_shading: false, fog: false, alpha_test: false }
+        Self {
+            textured: false,
+            lighting: false,
+            flat_shading: false,
+            fog: false,
+            alpha_test: false,
+            pre_transformed: false,
+        }
     }
 }
 
@@ -99,16 +111,22 @@ pub fn generate(features: FixedFeatures) -> FixedShader {
     fragment.push_str("precision mediump float;\nprecision mediump int;\nprecision lowp sampler2D;\n");
 
     // ---------------------------------------------------------------- uniforms --
-    vertex.push_str("uniform mat4 proton_ModelViewMatrix;\n");
-    vertex.push_str("uniform mat4 proton_ProjectionMatrix;\n");
-    uniforms.push("proton_ModelViewMatrix");
-    uniforms.push("proton_ProjectionMatrix");
+    // A pre-transformed batch carries clip-space positions already: no matrices
+    // and no normal matrix are needed, and asking for them would make the caller
+    // upload values the shader never reads.
+    let transforming = !features.pre_transformed;
+    if transforming {
+        vertex.push_str("uniform mat4 proton_ModelViewMatrix;\n");
+        vertex.push_str("uniform mat4 proton_ProjectionMatrix;\n");
+        uniforms.push("proton_ModelViewMatrix");
+        uniforms.push("proton_ProjectionMatrix");
 
-    if features.textured {
-        vertex.push_str("uniform mat4 proton_TextureMatrix[1];\n");
-        uniforms.push("proton_TextureMatrix[0]");
+        if features.textured {
+            vertex.push_str("uniform mat4 proton_TextureMatrix[1];\n");
+            uniforms.push("proton_TextureMatrix[0]");
+        }
     }
-    if features.lighting {
+    if features.lighting && transforming {
         vertex.push_str("uniform mat3 proton_NormalMatrix;\n");
         uniforms.push("proton_NormalMatrix");
         for name in lighting_uniform_names() {
@@ -135,10 +153,12 @@ pub fn generate(features: FixedFeatures) -> FixedShader {
 
     // -------------------------------------------------------------- attributes --
     vertex.push_str("in vec4 proton_Vertex;\n");
-    vertex.push_str("in vec3 proton_Normal;\n");
-    vertex.push_str("in vec4 proton_ColorIn;\n");
     attributes.push("proton_Vertex");
-    attributes.push("proton_Normal");
+    if transforming {
+        vertex.push_str("in vec3 proton_Normal;\n");
+        attributes.push("proton_Normal");
+    }
+    vertex.push_str("in vec4 proton_ColorIn;\n");
     attributes.push("proton_ColorIn");
     if features.textured {
         vertex.push_str("in vec4 proton_MultiTexCoord0;\n");
@@ -162,9 +182,13 @@ pub fn generate(features: FixedFeatures) -> FixedShader {
 
     // ------------------------------------------------------------ vertex body --
     vertex.push_str("void main() {\n");
-    vertex.push_str("    vec4 eye = proton_ModelViewMatrix * proton_Vertex;\n");
-    vertex.push_str("    gl_Position = proton_ProjectionMatrix * eye;\n");
-    if features.lighting {
+    if transforming {
+        vertex.push_str("    vec4 eye = proton_ModelViewMatrix * proton_Vertex;\n");
+        vertex.push_str("    gl_Position = proton_ProjectionMatrix * eye;\n");
+    } else {
+        vertex.push_str("    gl_Position = proton_Vertex;\n");
+    }
+    if features.lighting && transforming {
         vertex.push_str("    vec4 vertexColor = proton_ColorIn;\n");
         vertex.push_str("    int mask = proton_ColorMaterialMask;\n");
         for (component, bit) in [("Ambient", 1), ("Diffuse", 2), ("Specular", 4), ("Emission", 8)] {
@@ -196,11 +220,21 @@ pub fn generate(features: FixedFeatures) -> FixedShader {
         vertex.push_str("    proton_Color = proton_ColorIn;\n");
     }
     if features.textured {
-        vertex.push_str("    proton_TexCoord[0] = proton_TextureMatrix[0] * proton_MultiTexCoord0;\n");
+        if transforming {
+            vertex.push_str("    proton_TexCoord[0] = proton_TextureMatrix[0] * proton_MultiTexCoord0;\n");
+        } else {
+            vertex.push_str("    proton_TexCoord[0] = proton_MultiTexCoord0;\n");
+        }
     }
-    // Desktop GL's fog coordinate is the eye-space depth, so it is the distance
-    // along the view direction, not the euclidean distance to the eye.
-    vertex.push_str("    proton_FogFragCoord = abs(eye.z);\n");
+    if transforming {
+        // Desktop GL's fog coordinate is the eye-space depth, so it is the
+        // distance along the view direction, not the distance to the eye.
+        vertex.push_str("    proton_FogFragCoord = abs(eye.z);\n");
+    } else {
+        // A pre-transformed batch lost its eye-space position when it was baked;
+        // reporting zero keeps the shader valid instead of inventing a depth.
+        vertex.push_str("    proton_FogFragCoord = 0.0;\n");
+    }
     vertex.push_str("}\n");
 
     // ---------------------------------------------------------- fragment body --
@@ -466,6 +500,38 @@ mod tests {
         }
         assert!(shader.fragment.matches("{").count() == shader.fragment.matches("}").count());
         assert!(shader.vertex.matches("{").count() == shader.vertex.matches("}").count());
+    }
+
+    #[test]
+    fn a_pre_transformed_batch_needs_no_matrices_or_normals() {
+        let features = FixedFeatures {
+            textured: true,
+            lighting: true,
+            pre_transformed: true,
+            ..FixedFeatures::default()
+        };
+        let shader = generate(features);
+        assert!(shader.vertex.contains("gl_Position = proton_Vertex;"));
+        assert!(!shader.vertex.contains("proton_ModelViewMatrix"));
+        assert!(!shader.vertex.contains("proton_ProjectionMatrix"));
+        assert!(!shader.vertex.contains("proton_NormalMatrix"));
+        assert!(!shader.uniforms.contains(&"proton_ModelViewMatrix"));
+        assert!(
+            !shader.attributes.contains(&"proton_Normal"),
+            "a batch vertex carries no normal, so the stage must not ask for one"
+        );
+        assert!(shader.vertex.contains("proton_TexCoord[0] = proton_MultiTexCoord0;"));
+        assert!(!shader.vertex.contains("proton_TextureMatrix"));
+        assert!(shader.vertex.contains("proton_FogFragCoord = 0.0;"));
+        assert!(
+            shader.vertex.contains("proton_Color = proton_ColorIn;"),
+            "lighting cannot run without normals, so the colour passes through"
+        );
+        assert!(!shader.vertex.contains("materialDiffuse"));
+        // Everything the batch uploader binds is declared.
+        for attribute in crate::batch_upload::Attribute::ALL {
+            assert!(shader.attributes.contains(&attribute.name()), "{}", attribute.name());
+        }
     }
 
     #[test]

@@ -19,10 +19,12 @@
 //! callback shape matches `legacy_ffi`'s: a GLES primitive mode, interleaved
 //! `Vertex` records, a count and a user pointer.
 //!
-//! Until the uploader in the draw path lands, a batch with no submitter is
-//! **counted**, not drawn: [`ImmediateStats::unsubmitted`] and the
-//! `proton_state_immediate_*` exports make that visible in a device log instead
-//! of leaving the application to wonder where its geometry went.
+//! With no submitter installed the batch is drawn by this layer itself through
+//! [`crate::batch_upload`], which binds the program's `proton_*` attributes to a
+//! streaming buffer. If that is not possible either — no program bound, no
+//! attribute locations, or the driver refused — the batch is **counted**, not
+//! dropped silently: [`ImmediateStats::unsubmitted`] and the
+//! `proton_state_immediate_*` exports make it visible in a device log.
 //!
 //! ## What is missing
 //!
@@ -64,6 +66,8 @@ pub struct ImmediateStats {
     pub vertices: u64,
     /// Completed batches no submitter could draw.
     pub unsubmitted: u32,
+    /// Completed batches this layer drew itself through the program's attributes.
+    pub uploaded: u32,
 }
 
 thread_local! {
@@ -71,7 +75,7 @@ thread_local! {
     static SUBMITTER: Cell<Option<(SubmitFn, *mut c_void)>> = const { Cell::new(None) };
     static BEGIN_OPEN: Cell<bool> = const { Cell::new(false) };
     static STATS: Cell<ImmediateStats> = const { Cell::new(ImmediateStats {
-        begins: 0, batches: 0, vertices: 0, unsubmitted: 0,
+        begins: 0, batches: 0, vertices: 0, unsubmitted: 0, uploaded: 0,
     }) };
 }
 
@@ -224,7 +228,16 @@ fn submit(batch: Batch) {
         return;
     }
     let Some((submit_fn, user)) = SUBMITTER.with(Cell::get) else {
-        update_stats(|stats| stats.unsubmitted += 1);
+        // No host submitter: draw it ourselves through the program's attributes.
+        let report = crate::batch_upload::upload_current(&batch);
+        if report.drawn {
+            update_stats(|stats| {
+                stats.vertices += u64::from(report.vertices);
+                stats.uploaded += 1;
+            });
+        } else {
+            update_stats(|stats| stats.unsubmitted += 1);
+        }
         return;
     };
     let mode = match batch.mode {
@@ -289,6 +302,12 @@ pub extern "system" fn proton_state_immediate_vertices() -> u32 {
 #[no_mangle]
 pub extern "system" fn proton_state_immediate_unsubmitted() -> u32 {
     stats().unsubmitted
+}
+
+/// Batches this layer drew itself, through the current program's attributes.
+#[no_mangle]
+pub extern "system" fn proton_state_immediate_uploaded() -> u32 {
+    stats().uploaded
 }
 
 #[no_mangle]

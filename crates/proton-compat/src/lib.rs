@@ -16,6 +16,7 @@ pub mod state_glue;
 pub mod draw_path;
 pub mod client_arrays;
 pub mod display_list;
+pub mod batch_upload;
 pub mod lighting;
 pub mod fog;
 pub mod alpha_test;
@@ -330,15 +331,31 @@ pub unsafe extern "system" fn glDisable(cap: u32) {
 /// must satisfy the corresponding GLES API's validity rules.
 #[no_mangle]
 pub unsafe extern "system" fn glDrawArrays(mode: u32, first: i32, count: i32) {
+    draw_path::before_draw();
+    // SAFETY: the caller guarantees a current context and valid arguments.
+    unsafe { forward_draw_arrays(mode, first, count) };
+}
+
+/// Send `glDrawArrays` to the driver without running the application interceptor.
+///
+/// The batch uploader needs this: it sets vertex-attribute state that
+/// [`draw_path::before_draw`] would overwrite, and re-entering the interceptor
+/// would flush state and rebind the host's client arrays underneath it.
+///
+/// Returns whether a backend symbol was available.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+pub(crate) unsafe fn forward_draw_arrays(mode: u32, first: i32, count: i32) -> bool {
     type Entry = unsafe extern "system" fn(u32, i32, i32);
     static ENTRY: OnceLock<usize> = OnceLock::new();
     let address = dispatch(b"glDrawArrays\0", &ENTRY);
-    if address == 0 { record_error(); return; }
+    if address == 0 { record_error(); return false; }
     // SAFETY: the symbol and backend resolver must match this GLES ABI.
     let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
-    draw_path::before_draw();
     // SAFETY: the caller guarantees a current context and valid arguments.
-    unsafe { function(mode, first, count) }
+    unsafe { function(mode, first, count) };
+    true
 }
 
 /// Draw indexed arrays, flushing fixed-function state first when enabled.
