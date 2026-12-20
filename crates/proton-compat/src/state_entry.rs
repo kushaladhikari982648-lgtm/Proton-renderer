@@ -19,14 +19,9 @@
 //! calling thread" rule but does not follow contexts that move between threads:
 //! call [`proton_state_reset`] when the current context changes.
 
-use std::cell::RefCell;
-use std::ffi::CString;
-
-use crate::fixed_state::{plan_attributes, plan_uniforms, DerivedMatrices, DrawPlan, FixedState};
-use crate::glsl::Stage;
+use crate::fixed_state::{DerivedMatrices, FixedState};
 use crate::immediate::MatrixMode;
 use crate::matrix::{Matrix, StackError};
-use crate::state_glue::{upload_plan, ProgramCache, UniformSink};
 
 const GL_INVALID_ENUM: u32 = 0x0500;
 const GL_STACK_OVERFLOW: u32 = 0x0503;
@@ -37,37 +32,10 @@ const GL_MODELVIEW: u32 = 0x1700;
 const GL_PROJECTION: u32 = 0x1701;
 const GL_TEXTURE: u32 = 0x1702;
 
-/// Every compatibility uniform a translated shader can declare.
-const COMPAT_UNIFORMS: [&str; 5] = [
-    "proton_ModelViewMatrix",
-    "proton_ProjectionMatrix",
-    "proton_ModelViewProjectionMatrix",
-    "proton_NormalMatrix",
-    "proton_TextureMatrix",
-];
-
-/// Every compatibility attribute a translated vertex shader can declare.
-const COMPAT_ATTRIBUTES: [&str; 11] = [
-    "proton_Vertex",
-    "proton_Normal",
-    "proton_ColorIn",
-    "proton_MultiTexCoord0",
-    "proton_MultiTexCoord1",
-    "proton_MultiTexCoord2",
-    "proton_MultiTexCoord3",
-    "proton_MultiTexCoord4",
-    "proton_MultiTexCoord5",
-    "proton_MultiTexCoord6",
-    "proton_MultiTexCoord7",
-];
-
-thread_local! {
-    static STATE: RefCell<FixedState> = RefCell::new(FixedState::new());
-    static CACHE: RefCell<ProgramCache> = RefCell::new(ProgramCache::new());
-}
-
+/// The state lives in `fixed_state`, so the draw path and these entry points
+/// share one source of truth.
 fn with_state<R>(apply: impl FnOnce(&mut FixedState) -> R) -> R {
-    STATE.with(|state| apply(&mut state.borrow_mut()))
+    crate::fixed_state::with_current(apply)
 }
 
 fn report_stack(result: Result<(), StackError>) {
@@ -105,14 +73,14 @@ unsafe fn matrix_from_f64(source: *const f64) -> Option<Matrix> {
 /// Current derived matrices, for tests and for hosts that want to inspect state
 /// without uploading anything.
 pub fn derived_matrices() -> DerivedMatrices {
-    STATE.with(|state| state.borrow().derive())
+    crate::fixed_state::snapshot().derive()
 }
 
 /// Restore a fresh default state. Call this whenever the current context changes.
 #[no_mangle]
 pub extern "system" fn proton_state_reset() {
-    STATE.with(|state| *state.borrow_mut() = FixedState::new());
-    CACHE.with(|cache| cache.borrow_mut().invalidate());
+    crate::fixed_state::reset_current();
+    crate::state_glue::invalidate_cache();
 }
 
 /// Select the active texture unit (which selects the texture matrix stack and
@@ -280,89 +248,22 @@ pub extern "system" fn glMultiTexCoord4f(target: u32, s: f32, t: f32, r: f32, q:
 
 // ---------------------------------------------------------------- submission --
 
-/// GL-backed sink: resolves locations for `program` and uploads through the
-/// crate's existing GLES forwarders.
-struct GlSink {
-    program: u32,
-}
-
-impl UniformSink for GlSink {
-    fn get_uniform_location(&mut self, name: &str) -> Option<i32> {
-        let name = CString::new(name).ok()?;
-        // SAFETY: a GLES context must be current (documented on the entry point).
-        Some(unsafe { crate::glGetUniformLocation(self.program, name.as_ptr()) })
-    }
-
-    fn get_attrib_location(&mut self, name: &str) -> Option<u32> {
-        let name = CString::new(name).ok()?;
-        // SAFETY: as above.
-        let index = unsafe { crate::glGetAttribLocation(self.program, name.as_ptr()) };
-        (index >= 0).then_some(index as u32)
-    }
-
-    fn uniform_matrix4fv(&mut self, location: i32, count: usize, values: &[f32]) {
-        // SAFETY: values holds exactly count * 16 floats from the plan.
-        unsafe { crate::glUniformMatrix4fv(location, count as i32, 0, values.as_ptr()) }
-    }
-
-    fn uniform_matrix3fv(&mut self, location: i32, count: usize, values: &[f32]) {
-        // SAFETY: values holds exactly count * 9 floats from the plan.
-        unsafe { crate::glUniformMatrix3fv(location, count as i32, 0, values.as_ptr()) }
-    }
-
-    fn uniform4fv(&mut self, location: i32, values: &[f32]) {
-        // SAFETY: values holds four floats from the plan.
-        unsafe { crate::glUniform4fv(location, 1, values.as_ptr()) }
-    }
-
-    fn uniform1f(&mut self, location: i32, value: f32) {
-        // SAFETY: a GLES context must be current.
-        unsafe { crate::glUniform1f(location, value) }
-    }
-
-    fn vertex_attrib4f(&mut self, index: u32, values: &[f32]) {
-        if values.len() >= 4 {
-            // SAFETY: a GLES context must be current.
-            unsafe { crate::glVertexAttrib4f(index, values[0], values[1], values[2], values[3]) }
-        }
-    }
-}
-
 /// Upload the fixed-function state to `program`: every compatibility uniform
 /// plus the constant attributes (positions stay per-vertex).
 ///
 /// Returns the number of uniforms uploaded. Zero usually means the program does
 /// not contain translated `proton_*` uniforms, or no GLES context is current.
+/// The draw path calls the same code automatically before each draw when flushing
+/// is enabled.
 ///
 /// # Safety
 /// A GLES context must be current on this thread and `program` must be the
 /// program GL will draw with.
 #[no_mangle]
 pub unsafe extern "system" fn proton_state_flush(program: u32) -> i32 {
-    let snapshot = STATE.with(|state| state.borrow().clone());
-    let derived = snapshot.derive();
-    let plan = DrawPlan {
-        stage: Stage::Vertex,
-        uniforms: plan_uniforms(&COMPAT_UNIFORMS, &derived),
-        attributes: plan_attributes(&COMPAT_ATTRIBUTES, snapshot.attributes()),
-        normal_singular: derived.normal_singular,
-    };
-    let mut sink = GlSink { program };
-    let report = CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.select(program);
-        upload_plan(&plan, &mut sink, &mut cache)
-    });
-    if report.normal_singular {
-        // Normals are undefined for a singular modelview; say so rather than
-        // shading with an identity normal matrix as if nothing happened.
-        crate::record_error_code(GL_INVALID_OPERATION_NORMAL);
-    }
-    report.uniforms_uploaded as i32
+    // SAFETY: the caller guarantees a current context and the bound program.
+    unsafe { crate::state_glue::flush_current(program) }
 }
-
-/// Distinct from GL_INVALID_OPERATION only to make the log unambiguous.
-const GL_INVALID_OPERATION_NORMAL: u32 = 0x0502;
 
 #[cfg(test)]
 mod tests {
@@ -411,7 +312,7 @@ mod tests {
         proton_state_reset();
         glMultiTexCoord4f(GL_TEXTURE0 + 2, 0.5, 0.25, 0.0, 1.0);
         glTexCoord2f(0.125, 0.875);
-        let state = STATE.with(|state| state.borrow().attributes().tex_coord);
+        let state = crate::fixed_state::with_current(|state| state.attributes().tex_coord);
         assert_eq!(state[2], [0.5, 0.25, 0.0, 1.0]);
         assert_eq!(state[0], [0.125, 0.875, 0.0, 1.0], "glTexCoord4f targets the active unit");
     }
@@ -441,7 +342,7 @@ mod tests {
         let derived = derived_matrices();
         assert_eq!(derived.modelview, Matrix::IDENTITY);
         assert_eq!(derived.projection, Matrix::IDENTITY);
-        let attributes = STATE.with(|state| *state.borrow().attributes());
+        let attributes = crate::fixed_state::with_current(|state| *state.attributes());
         assert_eq!(attributes.color, [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(attributes.tex_coord[0], [0.0, 0.0, 0.0, 1.0]);
     }

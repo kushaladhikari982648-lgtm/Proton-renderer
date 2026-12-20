@@ -13,6 +13,7 @@ use std::sync::{Mutex, OnceLock};
 pub mod glsl;
 pub mod fixed_state;
 pub mod state_glue;
+pub mod draw_path;
 pub mod matrix;
 pub mod immediate;
 pub mod contexts;
@@ -207,8 +208,41 @@ pub unsafe extern "system" fn glDepthRange(near: f64, far: f64) {
 forward!(glClear(mask: u32));
 forward!(glEnable(cap: u32));
 forward!(glDisable(cap: u32));
-forward!(glDrawArrays(mode: u32, first: i32, count: i32));
-forward!(glDrawElements(mode: u32, count: i32, kind: u32, indices: *const c_void));
+/// Draw arrays, flushing fixed-function state first when the draw path is on.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread; pointer arguments
+/// must satisfy the corresponding GLES API's validity rules.
+#[no_mangle]
+pub unsafe extern "system" fn glDrawArrays(mode: u32, first: i32, count: i32) {
+    type Entry = unsafe extern "system" fn(u32, i32, i32);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = dispatch(b"glDrawArrays\0", &ENTRY);
+    if address == 0 { record_error(); return; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    draw_path::before_draw();
+    // SAFETY: the caller guarantees a current context and valid arguments.
+    unsafe { function(mode, first, count) }
+}
+
+/// Draw indexed arrays, flushing fixed-function state first when enabled.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread; pointer arguments
+/// must satisfy the corresponding GLES API's validity rules.
+#[no_mangle]
+pub unsafe extern "system" fn glDrawElements(mode: u32, count: i32, kind: u32, indices: *const c_void) {
+    type Entry = unsafe extern "system" fn(u32, i32, u32, *const c_void);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = dispatch(b"glDrawElements\0", &ENTRY);
+    if address == 0 { record_error(); return; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    draw_path::before_draw();
+    // SAFETY: the caller guarantees a current context and valid arguments.
+    unsafe { function(mode, count, kind, indices) }
+}
 forward!(glGenBuffers(n: i32, buffers: *mut u32));
 forward!(glDeleteBuffers(n: i32, buffers: *const u32));
 forward!(glBindBuffer(target: u32, buffer: u32));
@@ -353,7 +387,24 @@ forward!(glBindAttribLocation(program: u32, index: u32, name: *const c_char));
 forward!(glLinkProgram(program: u32));
 forward!(glGetProgramiv(program: u32, pname: u32, params: *mut i32));
 forward!(glGetProgramInfoLog(program: u32, size: i32, length: *mut i32, log: *mut c_char));
-forward!(glUseProgram(program: u32));
+/// Bind a program and remember it, so draws can flush state to it.
+///
+/// # Safety
+/// A compatible GLES context must be current on this thread.
+#[no_mangle]
+pub unsafe extern "system" fn glUseProgram(program: u32) {
+    type Entry = unsafe extern "system" fn(u32);
+    static ENTRY: OnceLock<usize> = OnceLock::new();
+    let address = dispatch(b"glUseProgram\0", &ENTRY);
+    // Track even when the forwarder is missing: the state machine should not
+    // disagree with what the host believes it bound.
+    draw_path::set_program(program);
+    if address == 0 { record_error(); return; }
+    // SAFETY: the symbol and backend resolver must match this GLES ABI.
+    let function: Entry = unsafe { std::mem::transmute::<usize, Entry>(address) };
+    // SAFETY: the caller guarantees a current context.
+    unsafe { function(program) }
+}
 forward!(glDeleteProgram(program: u32));
 forward!(glGetUniformLocation(program: u32, name: *const c_char) -> i32, -1);
 forward!(glUniform1i(location: i32, value: i32));

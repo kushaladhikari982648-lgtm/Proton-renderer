@@ -17,6 +17,8 @@
 //! `glUniform*`/`glVertexAttrib*` is the host's job and is **not** implemented
 //! yet, so this module does not by itself make translated shaders draw.
 
+use std::cell::RefCell;
+
 use crate::glsl::Stage;
 use crate::immediate::MatrixMode;
 use crate::matrix::{Matrix, MatrixStack, StackError};
@@ -225,6 +227,30 @@ impl Default for FixedState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+thread_local! {
+    /// Fixed-function state of the context current on this thread.
+    ///
+    /// Thread-local mirrors GL's own threading rule but does not follow a context
+    /// that migrates between threads; call [`reset_current`] when it changes.
+    static CURRENT: RefCell<FixedState> = RefCell::new(FixedState::new());
+}
+
+/// Mutate the current thread's fixed-function state.
+pub fn with_current<R>(apply: impl FnOnce(&mut FixedState) -> R) -> R {
+    CURRENT.with(|state| apply(&mut state.borrow_mut()))
+}
+
+/// Copy of the current thread's state, so a caller can read it without holding
+/// the borrow across GL calls.
+pub fn snapshot() -> FixedState {
+    CURRENT.with(|state| state.borrow().clone())
+}
+
+/// Restore default state for a newly current context.
+pub fn reset_current() {
+    CURRENT.with(|state| *state.borrow_mut() = FixedState::new());
 }
 
 /// A uniform value in the layout `glUniform*` expects (column-major matrices).

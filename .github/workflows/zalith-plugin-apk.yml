@@ -86,6 +86,16 @@ jobs:
           echo "::notice::Plan upload: $result"
           grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/upload-tests.log
 
+      - name: Draw-path interception unit tests
+        run: |
+          set -o pipefail
+          cargo test -p proton-compat --lib draw_path:: 2>&1 | tee /tmp/draw-tests.log || {
+            ./.github/scripts/annotate-log.sh /tmp/draw-tests.log '^error(\[|:)' 'panicked at'
+            exit 1
+          }
+          echo "::notice::Draw path: $(grep -E '^test result:' /tmp/draw-tests.log | head -1)"
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/draw-tests.log
+
       - name: Fixed-state GL entry points
         run: |
           set -o pipefail

@@ -10,9 +10,15 @@
 //! The GL-backed sink and the `glUniform*` entry points are not implemented yet:
 //! this is the mechanism, not the live path.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::CString;
 
-use crate::fixed_state::{AttributeBinding, AttributeValue, DrawPlan, UniformValue};
+use crate::fixed_state::{
+    plan_attributes, plan_uniforms, AttributeBinding, AttributeValue, DrawPlan, FixedState,
+    UniformValue,
+};
+use crate::glsl::Stage;
 
 /// The GL operations uploading a plan needs. Implemented by the real GLES
 /// bridge and by recording sinks in tests.
@@ -169,6 +175,121 @@ pub fn attribute_index(
 ) -> Option<u32> {
     cache.attrib_location(sink, binding.name)
 }
+
+/// Every compatibility uniform a translated shader can declare.
+pub const COMPAT_UNIFORMS: [&str; 5] = [
+    "proton_ModelViewMatrix",
+    "proton_ProjectionMatrix",
+    "proton_ModelViewProjectionMatrix",
+    "proton_NormalMatrix",
+    "proton_TextureMatrix",
+];
+
+/// Every compatibility attribute a translated vertex shader can declare.
+pub const COMPAT_ATTRIBUTES: [&str; 11] = [
+    "proton_Vertex",
+    "proton_Normal",
+    "proton_ColorIn",
+    "proton_MultiTexCoord0",
+    "proton_MultiTexCoord1",
+    "proton_MultiTexCoord2",
+    "proton_MultiTexCoord3",
+    "proton_MultiTexCoord4",
+    "proton_MultiTexCoord5",
+    "proton_MultiTexCoord6",
+    "proton_MultiTexCoord7",
+];
+
+thread_local! {
+    /// Location cache for the program last flushed on this thread.
+    static CACHE: RefCell<ProgramCache> = RefCell::new(ProgramCache::new());
+}
+
+/// Drop cached locations, for example when the current context changes.
+pub fn invalidate_cache() {
+    CACHE.with(|cache| cache.borrow_mut().invalidate());
+}
+
+/// GL-backed sink: resolves locations for `program` and uploads through the
+/// crate's existing GLES forwarders.
+pub struct GlSink {
+    pub program: u32,
+}
+
+impl UniformSink for GlSink {
+    fn get_uniform_location(&mut self, name: &str) -> Option<i32> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: a GLES context must be current (documented on the callers).
+        Some(unsafe { crate::glGetUniformLocation(self.program, name.as_ptr()) })
+    }
+
+    fn get_attrib_location(&mut self, name: &str) -> Option<u32> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: as above.
+        let index = unsafe { crate::glGetAttribLocation(self.program, name.as_ptr()) };
+        (index >= 0).then_some(index as u32)
+    }
+
+    fn uniform_matrix4fv(&mut self, location: i32, count: usize, values: &[f32]) {
+        // SAFETY: values holds exactly count * 16 floats from the plan.
+        unsafe { crate::glUniformMatrix4fv(location, count as i32, 0, values.as_ptr()) }
+    }
+
+    fn uniform_matrix3fv(&mut self, location: i32, count: usize, values: &[f32]) {
+        // SAFETY: values holds exactly count * 9 floats from the plan.
+        unsafe { crate::glUniformMatrix3fv(location, count as i32, 0, values.as_ptr()) }
+    }
+
+    fn uniform4fv(&mut self, location: i32, values: &[f32]) {
+        // SAFETY: values holds four floats from the plan.
+        unsafe { crate::glUniform4fv(location, 1, values.as_ptr()) }
+    }
+
+    fn uniform1f(&mut self, location: i32, value: f32) {
+        // SAFETY: a GLES context must be current.
+        unsafe { crate::glUniform1f(location, value) }
+    }
+
+    fn vertex_attrib4f(&mut self, index: u32, values: &[f32]) {
+        if values.len() >= 4 {
+            // SAFETY: a GLES context must be current.
+            unsafe { crate::glVertexAttrib4f(index, values[0], values[1], values[2], values[3]) }
+        }
+    }
+}
+
+/// Build the plan from the current thread's state and upload it to `program`.
+///
+/// Returns the number of uniforms uploaded. Zero usually means the program has no
+/// translated `proton_*` uniforms, or no GLES context is current.
+///
+/// # Safety
+/// A GLES context must be current on this thread and `program` must be the
+/// program that will draw next.
+pub unsafe fn flush_current(program: u32) -> i32 {
+    let snapshot = crate::fixed_state::snapshot();
+    let derived = snapshot.derive();
+    let plan = DrawPlan {
+        stage: Stage::Vertex,
+        uniforms: plan_uniforms(&COMPAT_UNIFORMS, &derived),
+        attributes: plan_attributes(&COMPAT_ATTRIBUTES, snapshot.attributes()),
+        normal_singular: derived.normal_singular,
+    };
+    let mut sink = GlSink { program };
+    let report = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.select(program);
+        upload_plan(&plan, &mut sink, &mut cache)
+    });
+    if report.normal_singular {
+        // Normals are undefined for a singular modelview; make it visible instead
+        // of shading with an identity normal matrix as if nothing happened.
+        crate::record_error_code(GL_INVALID_OPERATION);
+    }
+    report.uniforms_uploaded as i32
+}
+
+const GL_INVALID_OPERATION: u32 = 0x0502;
 
 #[cfg(test)]
 mod tests {
